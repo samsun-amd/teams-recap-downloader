@@ -39,7 +39,7 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-const version = "1.0.1"
+const version = "1.1.0"
 
 var (
 	manifestRE   = regexp.MustCompile(`(?i)/transform/videomanifest\?`)
@@ -58,18 +58,45 @@ type options struct {
 
 func main() {
 	opts, err := parseFlags()
-	if err == nil {
+	if err == nil && !opts.interactive {
 		err = run(opts)
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
+		os.Exit(1)
 	}
 	if opts.interactive {
-		fmt.Print("\nPress Enter to exit...")
-		bufio.NewReader(os.Stdin).ReadString('\n')
+		interactiveLoop(opts)
 	}
-	if err != nil {
-		os.Exit(1)
+}
+
+// interactiveLoop keeps asking for URLs until the user types q (or stdin closes).
+// Each download gets its own copy of the options so per-run changes do not leak.
+func interactiveLoop(opts *options) {
+	in := bufio.NewReader(os.Stdin)
+	for {
+		fmt.Print("\nPaste the recording URL and press Enter (type q to quit):\n> ")
+		line, readErr := in.ReadString('\n')
+		u := strings.TrimSpace(line)
+		if strings.EqualFold(u, "q") || (u == "" && readErr != nil) {
+			return
+		}
+		if u == "" {
+			continue
+		}
+		if opts.outDir == "" {
+			dir, err := pickFolder()
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
+				continue
+			}
+			opts.outDir = dir
+		}
+		o := *opts
+		o.url = u
+		if err := run(&o); err != nil {
+			fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
+		}
 	}
 }
 
@@ -97,24 +124,9 @@ func parseFlags() (*options, error) {
 	if o.transcriptOnly && o.noTranscript {
 		return o, errors.New("-transcript-only and -no-transcript are mutually exclusive")
 	}
-	// Double-clicked or run without a URL: prompt for everything.
-	if o.url == "" {
-		o.interactive = true
-		fmt.Print("Paste the recording URL and press Enter:\n> ")
-		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-		o.url = strings.TrimSpace(line)
-		if o.url == "" {
-			return o, errors.New("no URL given")
-		}
-		if o.outDir == "" {
-			dir, err := pickFolder()
-			if err != nil {
-				return o, err
-			}
-			o.outDir = dir
-		}
-	}
-	if o.outDir == "" {
+	// Double-clicked or run without a URL: interactive mode (see interactiveLoop).
+	o.interactive = o.url == ""
+	if o.outDir == "" && !o.interactive {
 		home, _ := os.UserHomeDir()
 		o.outDir = filepath.Join(home, "Downloads")
 	}

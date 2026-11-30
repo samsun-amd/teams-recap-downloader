@@ -48,7 +48,9 @@ Windows may warn about an unrecognized app because the file is not code-signed:
 5. An **Edge window opens** and plays the recording muted. **Leave it open.**
    - On a company-managed PC you are usually signed in automatically.
    - Otherwise sign in (and complete MFA) in that window; it is remembered for next time.
-6. Wait for `Saved video: ...`, then press **Enter** to close.
+6. Wait for `Saved video: ...`. The tool then asks for the next link, so you can
+   paste another one right away (the folder from step 4 is reused). Type `q`
+   and press **Enter** to quit.
 
 A 25-minute meeting typically takes a few minutes.
 
