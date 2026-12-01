@@ -102,6 +102,9 @@ Pressing **Ctrl+C** stops the download and closes the Edge window cleanly.
 
 - The tool only talks to Microsoft (Teams / SharePoint); nothing is sent elsewhere.
 - `%LOCALAPPDATA%\teams-recap-dl\profile` holds your sign-in session. Do not copy or share it.
+- `%LOCALAPPDATA%\teams-recap-dl\partial` holds decrypted video segments of an unfinished
+  download (meeting content). It is removed after a successful download; delete it
+  yourself if you abandon a download.
 - Links, tokens and keys are never printed. The saved files contain meeting content —
   share them only with people who could already watch the recording.
 
@@ -121,6 +124,13 @@ Pressing **Ctrl+C** stops the download and closes the Edge window cleanly.
    manifest `keyUriTemplate`).
 5. Segments are fetched with the browser's cookies and the player's live request
    headers (`X-Spopactoken`), decrypted, and muxed with `ffmpeg -c copy`.
+   Each track is written to `partial\<key>\<kind>.mp4` (`<key>` is derived from the
+   drive item in the segment URL path, not the per-session query string) with a
+   `<kind>.mp4.state` checkpoint (`<segment count> <segments written> <file size>`)
+   every 10 segments and on failure. A rerun truncates the file to the checkpoint
+   size and continues from there. Network/auth failures are retried while progress
+   is made (up to 3 rounds in a row without a new segment); the folder is removed
+   after the mux succeeds.
 6. Edge is always closed gracefully (`Browser.close`, also on Ctrl+C / console
    close), so it never offers to "restore pages" on the next run. Before launch,
    an Edge still holding the profile `lockfile` is closed and a profile marked
