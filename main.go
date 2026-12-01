@@ -14,6 +14,7 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
@@ -39,7 +40,7 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-const version = "1.1.0"
+const version = "1.2.0"
 
 var (
 	manifestRE   = regexp.MustCompile(`(?i)/transform/videomanifest\?`)
@@ -300,7 +301,11 @@ func (f *fetcher) cookieHeader(rawURL string) string {
 	if c, ok := f.cookies[u.Host]; ok {
 		return c
 	}
-	list, err := network.GetCookies().WithURLs([]string{rawURL}).Do(cdp.WithExecutor(f.ctx, chromedp.FromContext(f.ctx).Target))
+	c := chromedp.FromContext(f.ctx)
+	if c == nil {
+		return ""
+	}
+	list, err := network.GetCookies().WithURLs([]string{rawURL}).Do(cdp.WithExecutor(f.ctx, c.Target))
 	if err != nil {
 		return ""
 	}
@@ -354,6 +359,9 @@ func (f *fetcher) get(rawURL string, base map[string]string, withToken bool) ([]
 	return body, "", nil
 }
 
+// retryUnit scales every retry wait; tests shrink it.
+var retryUnit = time.Second
+
 // fetchSegment mirrors the player: same headers, same token mode first, then the other mode.
 func (f *fetcher) fetchSegment(rawURL, label string) ([]byte, error) {
 	last := ""
@@ -375,7 +383,7 @@ func (f *fetcher) fetchSegment(rawURL, label string) ([]byte, error) {
 			last = msg
 		}
 		f.resetCookies()
-		time.Sleep(time.Duration(2<<attempt) * time.Second)
+		time.Sleep(time.Duration(2<<attempt) * retryUnit)
 	}
 	return nil, fmt.Errorf("%s failed: %s", label, last)
 }
@@ -840,11 +848,11 @@ func run(o *options) (err error) {
 		}
 		time.Sleep(time.Second)
 	}
-	work, err := os.MkdirTemp("", "teams-recap-")
-	if err != nil {
+	// A stable folder per recording lets a failed download resume; it is removed after the mux.
+	work := filepath.Join(filepath.Dir(o.profile), "partial", workKey(tracks))
+	if err = os.MkdirAll(work, 0o755); err != nil {
 		return err
 	}
-	defer os.RemoveAll(work)
 	var inputs []string
 	for _, t := range tracks {
 		iv := t.iv
@@ -867,6 +875,7 @@ func run(o *options) (err error) {
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("ffmpeg mux failed: %w", err)
 	}
+	os.RemoveAll(work)
 	fmt.Printf("Saved video: %s (%.0fs)\n", outBase+".mp4", duration)
 	return nil
 }
@@ -1020,22 +1029,96 @@ func saveTranscript(enc, key, iv []byte, outBase string) error {
 	return nil
 }
 
+// workKey identifies a recording by the drive item in its segment URLs. The query
+// strings change on every player session, so only the path is used.
+func workKey(tracks []track) string {
+	h := sha1.New()
+	for _, t := range tracks {
+		u, _ := url.Parse(t.urls[0])
+		fmt.Fprintf(h, "%s|%s|%d\n", t.kind, u.Path, len(t.urls))
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+// readState returns the checkpoint (segments written, file size after them), or zeros
+// when it is missing or was made for a different segment count.
+func readState(path string, total int) (n int, size int64) {
+	var tot int
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return 0, 0
+	}
+	if c, _ := fmt.Sscanf(string(b), "%d %d %d", &tot, &n, &size); c != 3 || tot != total {
+		return 0, 0
+	}
+	return n, size
+}
+
+func writeState(path string, total, n int, size int64) {
+	os.WriteFile(path, []byte(fmt.Sprintf("%d %d %d\n", total, n, size)), 0o644)
+}
+
+// fetchError marks failures worth retrying (network / auth), as opposed to decrypt or disk errors.
+type fetchError struct{ error }
+
+func (e fetchError) Unwrap() error { return e.error }
+
+// maxStalls is how many rounds in a row may end without a single new segment.
+const maxStalls = 3
+
+// downloadTrack resumes from the checkpoint and retries the whole track while it keeps making progress.
 func downloadTrack(f *fetcher, t track, key, iv []byte, path string) error {
-	out, err := os.Create(path)
+	stalls := 0
+	for {
+		before, _ := readState(path+".state", len(t.urls))
+		err := downloadSegments(f, t, key, iv, path)
+		var fe fetchError
+		if err == nil || !errors.As(err, &fe) || f.ctx.Err() != nil {
+			return err
+		}
+		after, _ := readState(path+".state", len(t.urls))
+		if after > before {
+			stalls = 0
+		} else if stalls++; stalls >= maxStalls {
+			return fmt.Errorf("%w (progress saved; run again with the same URL to resume)", err)
+		}
+		fmt.Printf("\n%v; retrying from segment %d in 15s\n", err, after)
+		time.Sleep(15 * retryUnit)
+	}
+}
+
+func downloadSegments(f *fetcher, t track, key, iv []byte, path string) error {
+	statePath := path + ".state"
+	n, size := readState(statePath, len(t.urls))
+	out, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
 		return err
 	}
 	defer out.Close()
+	if fi, err := out.Stat(); err != nil || fi.Size() < size {
+		n, size = 0, 0 // checkpoint is ahead of the data on disk: start over
+	}
+	if err := out.Truncate(size); err != nil {
+		return err
+	}
+	if _, err := out.Seek(size, io.SeekStart); err != nil {
+		return err
+	}
+	defer func() { writeState(statePath, len(t.urls), n, size) }()
 	total := len(t.urls) - 1
+	if n > 0 && n < len(t.urls) {
+		fmt.Printf("%s: resuming at segment %d/%d\n", t.kind, n, total)
+	}
 	// ponytail: serial download; add bounded parallelism if long recordings are too slow.
-	for i, u := range t.urls {
+	for i := n; i < len(t.urls); i++ {
+		u := t.urls[i]
 		label := fmt.Sprintf("%s segment %d", t.kind, i)
 		if i == 0 {
 			label = t.kind + " init"
 		}
 		enc, err := f.fetchSegment(u, label)
 		if err != nil {
-			return err
+			return fetchError{err}
 		}
 		plain, err := decrypt(enc, key, iv)
 		if err != nil {
@@ -1046,6 +1129,10 @@ func downloadTrack(f *fetcher, t track, key, iv []byte, path string) error {
 		}
 		if _, err := out.Write(plain); err != nil {
 			return err
+		}
+		n, size = i+1, size+int64(len(plain))
+		if i%10 == 0 {
+			writeState(statePath, len(t.urls), n, size)
 		}
 		if i%10 == 0 || i == total {
 			fmt.Printf("\r%s: %d/%d (%d%%)   ", t.kind, i, total, i*100/max(total, 1))

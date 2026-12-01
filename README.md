@@ -54,6 +54,11 @@ Windows may warn about an unrecognized app because the file is not code-signed:
 
 A 25-minute meeting typically takes a few minutes.
 
+If a download fails partway (network error, `HTTP 401`, window closed), the segments
+already downloaded are kept in `%LOCALAPPDATA%\teams-recap-dl\partial`. Paste the same
+link again and the tool resumes where it stopped. Transient errors are also retried
+automatically; it gives up after 3 rounds in a row with no new segment.
+
 ## Command line
 
 ```powershell
@@ -88,6 +93,7 @@ If a folder with the same name exists, ` (1)`, ` (2)`, ... is added — nothing 
 | `WARN: no transcript found` | The recording has no transcript; only the video is saved |
 | `Edge failed to start` | Close any Edge window opened by the tool, then run again. Make sure you are on v1.0.1 or later (v1.0.0 failed this way when started by double-click) |
 | `Closing a previous Edge window...` | Normal: an Edge from an earlier run was still open and is closed first |
+| `... (progress saved; run again with the same URL to resume)` | Paste the same link again; the download continues from the saved segments |
 | Signed in with the wrong account, or stuck at login | Close the tool, delete `%LOCALAPPDATA%\teams-recap-dl\profile`, run again |
 
 Pressing **Ctrl+C** stops the download and closes the Edge window cleanly.

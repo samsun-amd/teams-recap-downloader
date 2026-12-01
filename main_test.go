@@ -1,12 +1,23 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestDecryptNISTVector(t *testing.T) {
@@ -126,5 +137,70 @@ func TestBrowserError(t *testing.T) {
 	}
 	if got := browserError(errors.New("context canceled")); got != "context canceled" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestDownloadTrackResumes(t *testing.T) {
+	retryUnit = time.Microsecond
+	defer func() { retryUnit = time.Second }()
+	key := bytes.Repeat([]byte{7}, 16)
+	iv := bytes.Repeat([]byte{9}, 16)
+	plain := [][]byte{[]byte("\x00\x00\x00\x08ftyp"), []byte("seg-1-data"), []byte("seg-2-data"), []byte("seg-3-data"), []byte("seg-4-data")}
+	var mu sync.Mutex
+	hits := map[int]int{}
+	broken := true // segments 3 and up answer 401 until cleared
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		i, _ := strconv.Atoi(r.URL.Query().Get("i"))
+		mu.Lock()
+		hits[i]++
+		fail := broken && i >= 3
+		mu.Unlock()
+		if fail {
+			http.Error(w, `{"code":"unauthenticated"}`, http.StatusUnauthorized)
+			return
+		}
+		pad := aes.BlockSize - len(plain[i])%aes.BlockSize
+		buf := append(append([]byte{}, plain[i]...), bytes.Repeat([]byte{byte(pad)}, pad)...)
+		block, _ := aes.NewCipher(key)
+		cipher.NewCBCEncrypter(block, iv).CryptBlocks(buf, buf)
+		w.Write(buf)
+	}))
+	defer srv.Close()
+
+	tr := track{kind: "video"}
+	for i := range plain {
+		tr.urls = append(tr.urls, fmt.Sprintf("%s/seg?i=%d", srv.URL, i))
+	}
+	host, _ := url.Parse(srv.URL)
+	f := &fetcher{
+		ctx:     context.Background(),
+		st:      &liveState{manifest: &captured{headers: map[string]string{}}},
+		client:  srv.Client(),
+		cookies: map[string]string{host.Host: ""},
+	}
+	path := filepath.Join(t.TempDir(), "video.mp4")
+
+	err := downloadTrack(f, tr, key, iv, path)
+	if err == nil || !strings.Contains(err.Error(), "resume") {
+		t.Fatalf("want a resumable failure, got %v", err)
+	}
+	if n, _ := readState(path+".state", len(tr.urls)); n != 3 {
+		t.Fatalf("checkpoint = %d segments, want 3", n)
+	}
+
+	mu.Lock()
+	broken = false
+	mu.Unlock()
+	if err := downloadTrack(f, tr, key, iv, path); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(path)
+	if want := bytes.Join(plain, nil); !bytes.Equal(got, want) {
+		t.Fatalf("file = %q, want %q", got, want)
+	}
+	for i := 0; i < 3; i++ {
+		if hits[i] != 1 {
+			t.Fatalf("segment %d fetched %d times; resume must not refetch it", i, hits[i])
+		}
 	}
 }
