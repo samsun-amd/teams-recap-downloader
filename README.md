@@ -90,7 +90,7 @@ If a folder with the same name exists, ` (1)`, ` (2)`, ... is added — nothing 
 | `ffmpeg not found` | Install it (see Requirements) and open a new terminal, or pass `-ffmpeg <path>` |
 | `Still waiting for the player...` | Click **Play** in the Edge window; finish sign-in if a login page is shown |
 | `timed out waiting for the player` | Check that you can play the recording in Edge yourself |
-| `WARN: no transcript found` | The recording has no transcript; only the video is saved |
+| `WARN: no transcript found` | The recording has no transcript; only the video is saved. If you know it has one, update to v1.2.1 or later (v1.2.0 and earlier saved only the video when the Edge window was minimized) |
 | `Edge failed to start` | Close any Edge window opened by the tool, then run again. Make sure you are on v1.0.1 or later (v1.0.0 failed this way when started by double-click) |
 | `Closing a previous Edge window...` | Normal: an Edge from an earlier run was still open and is closed first |
 | `... (progress saved; run again with the same URL to resume)` | Paste the same link again; the download continues from the saved segments |
@@ -118,7 +118,9 @@ Pressing **Ctrl+C** stops the download and closes the Edge window cleanly.
 3. Over CDP the tool captures the player's DASH manifest (`videomanifest`) and
    transcript (`cdnmedia/transcripts`) responses. Browser cache is disabled so
    these always reach the Network events, and the window is 1600×1000 so the
-   transcript pane (which triggers the transcript request) is not collapsed.
+   transcript pane (which triggers the transcript request) is not collapsed. Focus
+   emulation (`Emulation.setFocusEmulationEnabled`) keeps the page visible and focused
+   even when the window is minimized; a hidden page never requests the transcript.
 4. Both are SEA AES-128-CBC encrypted with the player's CDN key
    (`g_streamBootstrapContent.dashConfig.cdnDecryptionKey`, falling back to the
    manifest `keyUriTemplate`).

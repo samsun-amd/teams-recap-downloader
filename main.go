@@ -36,11 +36,12 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 )
 
-const version = "1.2.0"
+const version = "1.2.1"
 
 var (
 	manifestRE   = regexp.MustCompile(`(?i)/transform/videomanifest\?`)
@@ -740,7 +741,9 @@ func run(o *options) (err error) {
 	listen(ctx, st)
 	fmt.Println("Opening the recording. Complete SSO / MFA in the Edge window if prompted.")
 	// Cache off: cached player responses never reach the Network events we capture.
-	if err := chromedp.Run(ctx, network.Enable(), network.SetCacheDisabled(true), chromedp.Navigate(target)); err != nil {
+	// A minimized window makes the page hidden and unfocused, and the player then never loads
+	// the transcript. Focus emulation keeps it visible regardless of the real window state.
+	if err := chromedp.Run(ctx, network.Enable(), network.SetCacheDisabled(true), emulation.SetFocusEmulationEnabled(true), chromedp.Navigate(target)); err != nil {
 		return fmt.Errorf("open browser: %s", browserError(err))
 	}
 
@@ -782,6 +785,11 @@ func run(o *options) (err error) {
 			hinted = true
 		}
 		chromedp.Run(ctx, chromedp.Evaluate(`document.querySelectorAll('video').forEach(v => { v.muted = true; v.play().catch(() => {}); })`, nil))
+		if debug {
+			var vp string
+			chromedp.Run(ctx, chromedp.Evaluate(`innerWidth+'x'+innerHeight+' vis='+document.visibilityState+' focus='+document.hasFocus()`, &vp))
+			debugf("viewport %s", vp)
+		}
 		time.Sleep(3 * time.Second)
 	}
 
