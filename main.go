@@ -29,6 +29,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,7 +42,7 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-const version = "1.2.1"
+const version = "1.3.0"
 
 var (
 	manifestRE   = regexp.MustCompile(`(?i)/transform/videomanifest\?`)
@@ -55,12 +56,24 @@ type options struct {
 	url, outDir, browser, profile, ffmpeg string
 	transcriptOnly, noTranscript          bool
 	wait                                  time.Duration
-	interactive                           bool
+	interactive, register                 bool
+	saved                                 string // folder run() saved into
 }
+
+// segmentProgress, when set, also receives download progress (meeting-service shows it on its web page).
+var segmentProgress func(kind string, done, total int)
 
 func main() {
 	opts, err := parseFlags()
-	if err == nil && !opts.interactive {
+	switch {
+	case err != nil:
+	case opts.register:
+		if err = registerProtocol(); err == nil {
+			fmt.Println("Registered meeting-dl:// links for this user.")
+		}
+	case strings.HasPrefix(opts.url, protocolScheme+":"):
+		err = runServiceLink(opts.url, opts)
+	case !opts.interactive:
 		err = run(opts)
 	}
 	if err != nil {
@@ -68,6 +81,12 @@ func main() {
 		os.Exit(1)
 	}
 	if opts.interactive {
+		// Double-clicking once is the setup step: from then on meeting-service pages can open this tool.
+		if runtime.GOOS == "windows" {
+			if err := registerProtocol(); err != nil {
+				fmt.Fprintf(os.Stderr, "WARN: could not register meeting-dl:// links: %v\n", err)
+			}
+		}
 		interactiveLoop(opts)
 	}
 }
@@ -113,6 +132,7 @@ func parseFlags() (*options, error) {
 	flag.StringVar(&o.ffmpeg, "ffmpeg", "ffmpeg", "path to ffmpeg")
 	waitMin := flag.Int("wait", 10, "minutes to wait for sign-in and the player")
 	showVersion := flag.Bool("version", false, "print version")
+	flag.BoolVar(&o.register, "register", false, "register meeting-dl:// links (meeting-service) for this user and exit")
 	flag.BoolVar(&debug, "debug", false, "log captured network events (URLs redacted)")
 	flag.Parse()
 	if *showVersion {
@@ -127,7 +147,7 @@ func parseFlags() (*options, error) {
 		return o, errors.New("-transcript-only and -no-transcript are mutually exclusive")
 	}
 	// Double-clicked or run without a URL: interactive mode (see interactiveLoop).
-	o.interactive = o.url == ""
+	o.interactive = o.url == "" && !o.register
 	if o.outDir == "" && !o.interactive {
 		home, _ := os.UserHomeDir()
 		o.outDir = filepath.Join(home, "Downloads")
@@ -801,6 +821,7 @@ func run(o *options) (err error) {
 	if err != nil {
 		return err
 	}
+	o.saved = folder
 	defer func() {
 		if err != nil {
 			os.Remove(folder) // only succeeds when nothing was saved
@@ -1144,6 +1165,9 @@ func downloadSegments(f *fetcher, t track, key, iv []byte, path string) error {
 		}
 		if i%10 == 0 || i == total {
 			fmt.Printf("\r%s: %d/%d (%d%%)   ", t.kind, i, total, i*100/max(total, 1))
+			if segmentProgress != nil {
+				segmentProgress(t.kind, i, total)
+			}
 		}
 	}
 	fmt.Println()

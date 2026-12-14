@@ -79,9 +79,29 @@ Without `-out`, files go to your `Downloads` folder.
 | `-browser <path>` | `msedge.exe` location if Edge is not found |
 | `-profile <dir>` | Browser profile to use (default `%LOCALAPPDATA%\teams-recap-dl\profile`) |
 | `-debug` | Print network diagnostics (contains file IDs — do not share publicly) |
+| `-register` | Register `meeting-dl://` links for this user (see "Use with a meeting site") and exit |
 | `-version` | Print the version |
 
 If a folder with the same name exists, ` (1)`, ` (2)`, ... is added — nothing is overwritten.
+
+## Use with a meeting site
+
+A meeting-service web page can hand a Teams recording to this tool so the site can summarize it. The
+recording is still downloaded on your PC with your own sign-in; the site never gets your credentials.
+
+1. Run `teams-recap-dl.exe` once by double-clicking it. This registers `meeting-dl://` links for your
+   Windows user (no admin rights; `-register` does only this step).
+2. On the meeting site, paste the Teams link and press **開啟下載器**. Allow the browser to open
+   `teams-recap-dl`.
+3. The first time a site is used, the tool shows its address and asks `Upload there? [y/N]`. Answer `y`
+   only for your team's site; the answer is remembered in
+   `%LOCALAPPDATA%\teams-recap-dl\trusted-servers.txt` (delete a line to forget a site).
+4. The tool downloads as usual into `%LOCALAPPDATA%\teams-recap-dl\service\<job>`, uploads the video
+   and transcript to that job, reports progress to the page, and deletes the local copy after the upload.
+   If the upload fails, the files are kept there and the path is printed.
+
+The link carries a one-time token for that one job; it stops working after the upload or when the page
+issues a new link.
 
 ## Troubleshooting
 
@@ -100,7 +120,9 @@ Pressing **Ctrl+C** stops the download and closes the Edge window cleanly.
 
 ## Privacy
 
-- The tool only talks to Microsoft (Teams / SharePoint); nothing is sent elsewhere.
+- The tool only talks to Microsoft (Teams / SharePoint). The one exception is a `meeting-dl://` link you
+  open from a meeting site: the recording and transcript are then uploaded to that site, and only after you
+  confirmed the site's address once.
 - `%LOCALAPPDATA%\teams-recap-dl\profile` holds your sign-in session. Do not copy or share it.
 - `%LOCALAPPDATA%\teams-recap-dl\partial` holds decrypted video segments of an unfinished
   download (meeting content). It is removed after a successful download; delete it
