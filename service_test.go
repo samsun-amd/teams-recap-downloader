@@ -66,8 +66,12 @@ func TestUploadSendsVideoTranscriptAndTitle(t *testing.T) {
 	}
 	got := map[string]string{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer "+strings.Repeat("t", 43) || r.URL.Path != "/api/ingest/"+testJob {
+		if r.Header.Get("Authorization") != "Bearer "+strings.Repeat("t", 43) {
 			http.Error(w, `{"error":"bad"}`, 401)
+			return
+		}
+		if r.URL.Path == "/api/ingest/"+testJob+"/progress" {
+			w.WriteHeader(204)
 			return
 		}
 		title, _ := url.PathUnescape(r.Header.Get("X-Meeting-Title"))
@@ -92,7 +96,13 @@ func TestUploadSendsVideoTranscriptAndTitle(t *testing.T) {
 	if got["media"] != "Weekly sync.mp4=video-bytes" || got["transcript"] != "Weekly sync.vtt=WEBVTT" || got["title"] != "Weekly sync" {
 		t.Fatalf("server received %v", got)
 	}
+	if err := c.progress("x", 0, 0); err != nil {
+		t.Fatalf("progress with a valid token: %v", err)
+	}
 	link.token = strings.Repeat("x", 43)
+	if err := c.progress("x", 0, 0); err != errLinkExpired {
+		t.Fatalf("a rejected token must read as an expired link, got %v", err)
+	}
 	if err := c.upload(video, transcript, title); err == nil || !strings.Contains(err.Error(), "401") {
 		t.Fatalf("rejected upload must fail with the status, got %v", err)
 	}

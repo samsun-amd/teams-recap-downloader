@@ -100,18 +100,30 @@ type serviceClient struct {
 	client *http.Client
 }
 
-// progress reports a short status line to the web page; failures are not fatal.
-func (c *serviceClient) progress(message string, done, total int64) {
+var errLinkExpired = errors.New("this link is no longer valid (the page issued a newer one, or the job was cancelled); close this window and use the newest link from the page")
+
+// progress reports a short status line to the web page. Callers may ignore the error except for the first call,
+// which proves the link still works before anything is downloaded.
+func (c *serviceClient) progress(message string, done, total int64) error {
 	body, _ := json.Marshal(map[string]any{"message": message, "done": done, "total": total})
 	req, err := http.NewRequest(http.MethodPut, c.link.server+"/api/ingest/"+c.link.job+"/progress", strings.NewReader(string(body)))
 	if err != nil {
-		return
+		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.link.token)
 	req.Header.Set("Content-Type", "application/json")
-	if res, err := c.client.Do(req); err == nil {
-		res.Body.Close()
+	res, err := c.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("cannot reach %s: %w", c.link.server, err)
 	}
+	res.Body.Close()
+	if res.StatusCode == http.StatusUnauthorized {
+		return errLinkExpired
+	}
+	if res.StatusCode >= 300 {
+		return fmt.Errorf("the meeting site answered HTTP %d", res.StatusCode)
+	}
+	return nil
 }
 
 type countingReader struct {
@@ -246,7 +258,9 @@ func runServiceLink(raw string, base *options) error {
 	o.url = link.recording
 	o.interactive = false
 	o.outDir = filepath.Join(filepath.Dir(base.profile), "service", link.job)
-	c.progress("下載器已啟動，等待 Edge 播放錄影", 0, 0)
+	if err := c.progress("下載器已啟動，等待 Edge 播放錄影", 0, 0); err != nil {
+		return err
+	}
 	last := time.Time{}
 	segmentProgress = func(kind string, done, total int) {
 		if time.Since(last) > 5*time.Second || done == total {
