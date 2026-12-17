@@ -65,6 +65,7 @@ type options struct {
 	explicit                              map[string]bool // flags given on the command line, which beat list file settings
 	// Per-recording values from a list file entry.
 	title, date, series string
+	keepCopy            bool   // a meeting-dl:// run keeps the downloaded files instead of deleting them after the upload
 	folder              string // when set, download() saves into this existing folder (a reopened attempt continues in it)
 }
 

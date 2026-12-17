@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-type batchLink struct{ server, batch, token string }
+type batchLink struct{ server, batch, token, keep string }
 
 func parseBatchLink(raw string) (*batchLink, error) {
 	u, err := url.Parse(raw)
@@ -27,7 +27,11 @@ func parseBatchLink(raw string) (*batchLink, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &batchLink{server: server, batch: q.Get("batch"), token: q.Get("token")}
+	keep, err := parseKeep(q.Get("keep"))
+	if err != nil {
+		return nil, err
+	}
+	l := &batchLink{server: server, batch: q.Get("batch"), token: q.Get("token"), keep: keep}
 	if !jobIDRE.MatchString(l.batch) || len(l.token) < 32 {
 		return nil, errors.New("the link has no valid batch")
 	}
@@ -84,7 +88,12 @@ func deliverBatch(m *manifest, l *batchLink, base *options, work string, client 
 		case stopped != nil && stopped():
 			r.Status, r.Error = "not-run", "the browser was closed before this recording"
 		default:
-			switch err := deliverOne(c, j, m.MaxUploadMB, base, filepath.Join(work, j.ID), download); {
+			// A kept copy goes straight under the chosen folder (as <series>\<name>); a temporary one is per job and removed after the upload.
+			dir := filepath.Join(work, j.ID)
+			if base.keepCopy {
+				dir = work
+			}
+			switch err := deliverOne(c, j, m.MaxUploadMB, base, dir, download); {
 			case err == nil:
 				r.Status = "done"
 			case errors.Is(err, errLinkExpired):
@@ -128,6 +137,10 @@ func deliverOne(c *serviceClient, j manifestJob, maxUploadMB int64, base *option
 	if err := c.upload(video, transcript, title); err != nil {
 		return fmt.Errorf("%w (the files are kept in %s)", err, o.saved)
 	}
+	if base.keepCopy {
+		fmt.Println("Copy kept in", o.saved)
+		return nil
+	}
 	// The site holds the recording now; the local copy contains meeting content and is not needed.
 	os.RemoveAll(dir)
 	return nil
@@ -154,6 +167,12 @@ func runBatchLink(raw string, base *options) error {
 	fmt.Printf("%d recording(s) are waiting. Keep this window and the PC awake until it says Finished; running the same command again continues where it stopped.\n", len(m.Jobs))
 	work := filepath.Join(filepath.Dir(base.profile), "service", "batch-"+l.batch)
 	o := *base
+	if kept, err := resolveKeep(l.keep); err != nil {
+		return err
+	} else if kept != "" {
+		work, o.keepCopy = kept, true
+		fmt.Println("Copies of the recordings will be kept in:", kept)
+	}
 	o.interactive, o.outDir = false, work
 	s, err := openSession(&o)
 	if err != nil {

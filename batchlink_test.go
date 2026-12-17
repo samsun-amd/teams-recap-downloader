@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -265,5 +266,76 @@ func TestDeliverBatchStopsWhenTheBrowserIsGone(t *testing.T) {
 	results := deliverBatch(&s.manifest, s.link(), &options{}, t.TempDir(), s.Client(), dl, func() bool { return gone })
 	if got := statuses(results); got != "done,not-run,not-run" {
 		t.Fatal(got)
+	}
+}
+
+func TestParseKeep(t *testing.T) {
+	for _, ok := range []string{"", "ask", `C:\wistron_a5\EAM`, `d:/recaps`, `C:\`, `\\server\share\recaps`, `C:\會議\EAM 週會`} {
+		if got, err := parseKeep(ok); err != nil || got != ok {
+			t.Errorf("parseKeep(%q) = %q, %v", ok, got, err)
+		}
+	}
+	long := `C:\` + strings.Repeat("a", 300)
+	for name, bad := range map[string]string{"relative": `recaps\EAM`, "dot": `.\x`, "no drive": `\Windows`, "bare UNC": `\\server`,
+		"control": "C:\\a\x00b", "newline": "C:\\a\nb", "too long": long, "url": "https://x.example/a", "tilde": `~/recaps`} {
+		if _, err := parseKeep(bad); err == nil {
+			t.Errorf("%s (%q) was accepted", name, bad)
+		}
+	}
+	// Both link kinds carry it; a bad one refuses the whole link.
+	single := "meeting-dl://ingest?server=https%3A%2F%2Fm.example&job=" + jobID(1) + "&token=" + batchToken + "&url=https%3A%2F%2Fteams.microsoft.com%2Fl%2Fx&keep="
+	if l, err := parseServiceLink(single + url.QueryEscape(`C:\keep`)); err != nil || l.keep != `C:\keep` {
+		t.Fatalf("%+v %v", l, err)
+	}
+	if _, err := parseServiceLink(single + "relative"); err == nil {
+		t.Fatal("a relative keep folder must refuse the link")
+	}
+	batch := "meeting-dl://batch?server=https%3A%2F%2Fm.example&batch=" + batchID + "&token=" + batchToken + "&keep="
+	if l, err := parseBatchLink(batch + "ask"); err != nil || l.keep != "ask" {
+		t.Fatalf("%+v %v", l, err)
+	}
+	if _, err := parseBatchLink(batch + "rel%2Fpath"); err == nil {
+		t.Fatal("a relative keep folder must refuse the link")
+	}
+}
+
+func TestResolveKeepAsksOnlyForAsk(t *testing.T) {
+	asked := 0
+	pickKeepFolder = func() (string, error) { asked++; return `C:\picked`, nil }
+	defer func() { pickKeepFolder = pickFolder }()
+	for keep, want := range map[string]string{"": "", `C:\fixed`: `C:\fixed`, "ask": `C:\picked`} {
+		if got, err := resolveKeep(keep); err != nil || got != want {
+			t.Errorf("resolveKeep(%q) = %q, %v", keep, got, err)
+		}
+	}
+	if asked != 1 {
+		t.Fatalf("the dialog opened %d times", asked)
+	}
+	pickKeepFolder = func() (string, error) { return "", errors.New("no folder selected") }
+	if _, err := resolveKeep("ask"); err == nil {
+		t.Fatal("a cancelled dialog must stop the run, not fall back to deleting")
+	}
+}
+
+func TestDeliverBatchKeepsACopyUnderTheChosenFolder(t *testing.T) {
+	s := newFakeSite(t, jobsOf(2))
+	keep := t.TempDir()
+	results := deliverBatch(&s.manifest, s.link(), &options{keepCopy: true}, keep, s.Client(), fakeBrowser(nil), nil)
+	if got := statuses(results); got != "done,done" {
+		t.Fatalf("%s %+v", got, results)
+	}
+	// Uploaded, and the files stay as <folder>\<series>\<name>\ (no per-job folder, nothing deleted).
+	for _, name := range []string{"Week 1 2026-12-01", "Week 2 2026-12-02"} {
+		for _, ext := range []string{".mp4", ".vtt"} {
+			if _, err := os.Stat(filepath.Join(keep, "Team X", name, name+ext)); err != nil {
+				t.Errorf("kept copy missing: %v", err)
+			}
+		}
+	}
+	if len(s.uploads) != 2 {
+		t.Fatalf("uploads %v", s.uploads)
+	}
+	if _, err := os.Stat(filepath.Join(keep, jobID(1))); !os.IsNotExist(err) {
+		t.Fatal("a kept copy must not sit in a per-job folder")
 	}
 }

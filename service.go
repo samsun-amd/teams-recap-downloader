@@ -33,6 +33,37 @@ var jobIDRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 type serviceLink struct {
 	server, job, token, recording string
+	keep                          string // "", "ask" (folder dialog) or an absolute folder: also keep a copy of the recording there
+}
+
+var (
+	keepDriveRE = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+	keepUNCRE   = regexp.MustCompile(`^\\\\[^\\/]+[\\/][^\\/]+`)
+)
+
+// parseKeep validates the keep parameter of a meeting-dl:// link: empty, "ask", or an absolute Windows folder (drive or UNC share).
+// A relative path is refused so a link can never put files somewhere that depends on where the tool happens to run.
+func parseKeep(raw string) (string, error) {
+	switch {
+	case raw == "" || raw == "ask":
+		return raw, nil
+	case len(raw) > 260 || strings.ContainsFunc(raw, func(r rune) bool { return r < 0x20 || r == 0x7f }):
+		return "", errors.New("the link has an invalid folder to keep a copy in")
+	case keepDriveRE.MatchString(raw) || keepUNCRE.MatchString(raw):
+		return raw, nil
+	}
+	return "", errors.New("the link has an invalid folder to keep a copy in (it must be an absolute path)")
+}
+
+// pickKeepFolder asks where to keep the copy; a variable so tests need no dialog.
+var pickKeepFolder = pickFolder
+
+// resolveKeep turns the keep parameter into the folder to save into ("" = no copy is kept).
+func resolveKeep(keep string) (string, error) {
+	if keep == "ask" {
+		return pickKeepFolder()
+	}
+	return keep, nil
 }
 
 // parseServiceLink validates a meeting-dl:// link. The server must be a bare http(s) origin.
@@ -46,7 +77,11 @@ func parseServiceLink(raw string) (*serviceLink, error) {
 	if err != nil {
 		return nil, err
 	}
-	link := &serviceLink{server: server, job: q.Get("job"), token: q.Get("token"), recording: q.Get("url")}
+	keep, err := parseKeep(q.Get("keep"))
+	if err != nil {
+		return nil, err
+	}
+	link := &serviceLink{server: server, job: q.Get("job"), token: q.Get("token"), recording: q.Get("url"), keep: keep}
 	if !jobIDRE.MatchString(link.job) || len(link.token) < 32 {
 		return nil, errors.New("the link has no valid job")
 	}
@@ -270,6 +305,12 @@ func runServiceLink(raw string, base *options) error {
 	o.url = link.recording
 	o.interactive = false
 	o.outDir = filepath.Join(filepath.Dir(base.profile), "service", link.job)
+	if kept, err := resolveKeep(link.keep); err != nil {
+		return err
+	} else if kept != "" {
+		o.outDir, o.keepCopy = kept, true
+		fmt.Println("A copy of the recording will be kept in:", kept)
+	}
 	if err := c.progress("下載器已啟動，等待 Edge 播放錄影", 0, 0); err != nil {
 		return err
 	}
@@ -293,6 +334,10 @@ func runServiceLink(raw string, base *options) error {
 	if err := c.upload(video, transcript, title); err != nil {
 		c.progress("上傳失敗："+err.Error(), 0, 0)
 		return fmt.Errorf("%w (the files are kept in %s)", err, o.saved)
+	}
+	if o.keepCopy {
+		fmt.Println("Done. The meeting site is processing the recording; a copy is kept in", o.saved)
+		return nil
 	}
 	// The site now holds the recording; the local copy contains meeting content and is not needed.
 	os.RemoveAll(o.outDir)
