@@ -42,11 +42,11 @@ func parseServiceLink(raw string) (*serviceLink, error) {
 		return nil, errors.New("not a meeting-dl://ingest link")
 	}
 	q := u.Query()
-	s, err := url.Parse(q.Get("server"))
-	if err != nil || (s.Scheme != "https" && s.Scheme != "http") || s.Host == "" || strings.Trim(s.Path, "/") != "" || s.RawQuery != "" || s.User != nil {
-		return nil, errors.New("the link has no valid server")
+	server, err := serverOrigin(q.Get("server"))
+	if err != nil {
+		return nil, err
 	}
-	link := &serviceLink{server: s.Scheme + "://" + s.Host, job: q.Get("job"), token: q.Get("token"), recording: q.Get("url")}
+	link := &serviceLink{server: server, job: q.Get("job"), token: q.Get("token"), recording: q.Get("url")}
 	if !jobIDRE.MatchString(link.job) || len(link.token) < 32 {
 		return nil, errors.New("the link has no valid job")
 	}
@@ -54,6 +54,15 @@ func parseServiceLink(raw string) (*serviceLink, error) {
 		return nil, fmt.Errorf("the link has no valid recording URL: %w", err)
 	}
 	return link, nil
+}
+
+// serverOrigin accepts only a bare http(s) origin (no path, query or credentials) and returns it as scheme://host.
+func serverOrigin(raw string) (string, error) {
+	s, err := url.Parse(raw)
+	if err != nil || (s.Scheme != "https" && s.Scheme != "http") || s.Host == "" || strings.Trim(s.Path, "/") != "" || s.RawQuery != "" || s.User != nil {
+		return "", errors.New("the link has no valid server")
+	}
+	return s.Scheme + "://" + s.Host, nil
 }
 
 func trustedServersFile(profile string) string {
@@ -246,6 +255,9 @@ func runServiceLink(raw string, base *options) error {
 		fmt.Print("\nPress Enter to close this window.")
 		bufio.NewReader(os.Stdin).ReadString('\n')
 	}()
+	if u, err := url.Parse(raw); err == nil && u.Host == "batch" {
+		return runBatchLink(raw, base)
+	}
 	link, err := parseServiceLink(raw)
 	if err != nil {
 		return err

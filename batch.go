@@ -197,8 +197,7 @@ func writeFailedList(path string, o *options, results []batchResult) (int, error
 	return n, os.WriteFile(path, []byte(b.String()), 0o644)
 }
 
-// finishBatch prints the summary, writes <prefix>.results.json and <prefix>.failed.txt and returns the exit status.
-func finishBatch(o *options, results []batchResult, prefix string, out io.Writer) error {
+func printSummary(results []batchResult, out io.Writer) {
 	count := map[string]int{}
 	for _, r := range results {
 		count[r.Status]++
@@ -209,6 +208,11 @@ func finishBatch(o *options, results []batchResult, prefix string, out io.Writer
 			fmt.Fprintf(out, "  line %d: %s: %s\n", r.Line, r.Status, r.Error)
 		}
 	}
+}
+
+// finishBatch prints the summary, writes <prefix>.results.json and <prefix>.failed.txt and returns the exit status.
+func finishBatch(o *options, results []batchResult, prefix string, out io.Writer) error {
+	printSummary(results, out)
 	if err := writeResults(prefix+".results.json", results); err != nil {
 		fmt.Fprintf(out, "WARN: could not write the results file: %v\n", err)
 	} else {

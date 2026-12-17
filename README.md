@@ -153,6 +153,16 @@ recording is still downloaded on your PC with your own sign-in; the site never g
 The link carries a one-time token for that one job; it stops working after the upload or when the page
 issues a new link.
 
+### A whole batch
+
+For many recordings the site can create a batch from a list (the format above) and give one command,
+`teams-recap-dl.exe 'meeting-dl://batch?server=...&batch=...&token=...'` (or the one-click button). The tool asks the site what is
+still waiting, then for each recording in the site's order: downloads it with your Edge sign-in (one Edge window for the whole
+batch), uploads it to its job, reports progress to the page and deletes the local copy. A recording that fails is reported on
+the page and the run goes on; the summary at the end lists them, and **running the same command again does only the
+recordings that are still waiting**. The batch token works for that batch only, for 7 days, and stops when the batch is stopped
+on the site. Keep the PC awake and the window open until it says `Finished`.
+
 ## Troubleshooting
 
 | Message / symptom | What to do |
