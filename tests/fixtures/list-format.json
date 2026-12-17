@@ -1,0 +1,133 @@
+{
+  "_comment": "Shared by teams-recap-downloader (Go) and meeting-service (JavaScript); the two copies must stay byte-identical. A case has either settings+entries (valid) or errors (line + code, in line order; one error per line). Setting values are the raw trimmed text.",
+  "cases": [
+    {
+      "name": "single url",
+      "input": "https://teams.microsoft.com/l/meetingrecap?driveId=a&driveItemId=b\n",
+      "settings": {},
+      "entries": [{"line": 1, "url": "https://teams.microsoft.com/l/meetingrecap?driveId=a&driveItemId=b", "title": "", "date": "", "series": ""}]
+    },
+    {
+      "name": "empty and comment-only file",
+      "input": "\n# just a note\n   \n",
+      "settings": {},
+      "entries": []
+    },
+    {
+      "name": "settings, comments, options",
+      "input": "# recaps.txt\n\nout: D:\\recaps     # where to save\nsegments: 4\nskip-existing: yes\nffmpeg: C:\\tools\\ffmpeg.exe\nbrowser: C:\\Edge\\msedge.exe\n\n# the recordings\nhttps://teams.microsoft.com/l/meetingrecap?x=1\nhttps://teams.microsoft.com/l/meetingrecap?x=2   title=\"EAM Bring Up 12-06\"   date=2026-12-06\nhttps://contoso-my.sharepoint.com/:v:/g/personal/a/b?e=c#frag\tseries=\"EAM Bring Up at Wistron\"\n",
+      "settings": {"out": "D:\\recaps", "segments": "4", "skip-existing": "yes", "ffmpeg": "C:\\tools\\ffmpeg.exe", "browser": "C:\\Edge\\msedge.exe"},
+      "entries": [
+        {"line": 10, "url": "https://teams.microsoft.com/l/meetingrecap?x=1", "title": "", "date": "", "series": ""},
+        {"line": 11, "url": "https://teams.microsoft.com/l/meetingrecap?x=2", "title": "EAM Bring Up 12-06", "date": "2026-12-06", "series": ""},
+        {"line": 12, "url": "https://contoso-my.sharepoint.com/:v:/g/personal/a/b?e=c#frag", "title": "", "date": "", "series": "EAM Bring Up at Wistron"}
+      ]
+    },
+    {
+      "name": "BOM and CRLF",
+      "input": "\ufeffout: D:\\r\r\nhttps://teams.microsoft.com/l/meetingrecap?x=1 title=A\r\n\r\nhttps://teams.microsoft.com/l/meetingrecap?x=2\r\n",
+      "settings": {"out": "D:\\r"},
+      "entries": [
+        {"line": 2, "url": "https://teams.microsoft.com/l/meetingrecap?x=1", "title": "A", "date": "", "series": ""},
+        {"line": 4, "url": "https://teams.microsoft.com/l/meetingrecap?x=2", "title": "", "date": "", "series": ""}
+      ]
+    },
+    {
+      "name": "quoted value with spaces and a hash",
+      "input": "https://teams.microsoft.com/l/meetingrecap?x=1 title=\"Weekly # 3 sync\" series=\"A  B\"\n",
+      "settings": {},
+      "entries": [{"line": 1, "url": "https://teams.microsoft.com/l/meetingrecap?x=1", "title": "Weekly # 3 sync", "date": "", "series": "A  B"}]
+    },
+    {
+      "name": "hostname is case-insensitive and may carry a port",
+      "input": "https://TEAMS.Microsoft.com:443/l/x\n",
+      "settings": {},
+      "entries": [{"line": 1, "url": "https://TEAMS.Microsoft.com:443/l/x", "title": "", "date": "", "series": ""}]
+    },
+    {
+      "name": "duplicate setting",
+      "input": "out: a\nsegments: 2\nout: b\nhttps://teams.microsoft.com/l/x\n",
+      "errors": [{"line": 3, "code": "duplicate-setting"}]
+    },
+    {
+      "name": "unknown setting",
+      "input": "outdir: a\nhttps://teams.microsoft.com/l/x\n",
+      "errors": [{"line": 1, "code": "unknown-setting"}]
+    },
+    {
+      "name": "setting names are case-sensitive",
+      "input": "Out: a\n",
+      "errors": [{"line": 1, "code": "unknown-setting"}]
+    },
+    {
+      "name": "setting after the first url",
+      "input": "https://teams.microsoft.com/l/x\nout: D:\\late\n",
+      "errors": [{"line": 2, "code": "setting-after-url"}]
+    },
+    {
+      "name": "bad setting values",
+      "input": "segments: 9\nskip-existing: maybe\nout:\n",
+      "errors": [{"line": 1, "code": "bad-setting-value"}, {"line": 2, "code": "bad-setting-value"}, {"line": 3, "code": "bad-setting-value"}]
+    },
+    {
+      "name": "segments must be a whole number 1-8",
+      "input": "segments: 0\n",
+      "errors": [{"line": 1, "code": "bad-setting-value"}]
+    },
+    {
+      "name": "segments abc",
+      "input": "segments: abc\n",
+      "errors": [{"line": 1, "code": "bad-setting-value"}]
+    },
+    {
+      "name": "http is not https",
+      "input": "http://teams.microsoft.com/l/x\n",
+      "errors": [{"line": 1, "code": "not-https"}]
+    },
+    {
+      "name": "host is not Teams or SharePoint",
+      "input": "https://example.com/x\nhttps://teams.microsoft.com.evil.com/x\nhttps://teams.microsoft.com@evil.com/x\nhttps://notsharepoint.com/x\n",
+      "errors": [{"line": 1, "code": "host-not-allowed"}, {"line": 2, "code": "host-not-allowed"}, {"line": 3, "code": "host-not-allowed"}, {"line": 4, "code": "host-not-allowed"}]
+    },
+    {
+      "name": "unparseable url",
+      "input": "https://teams.microsoft.com:abc/x\n",
+      "errors": [{"line": 1, "code": "bad-url"}]
+    },
+    {
+      "name": "unknown and duplicate option",
+      "input": "https://teams.microsoft.com/l/x name=A\nhttps://teams.microsoft.com/l/x title=A title=B\n",
+      "errors": [{"line": 1, "code": "unknown-option"}, {"line": 2, "code": "duplicate-option"}]
+    },
+    {
+      "name": "bad dates",
+      "input": "https://teams.microsoft.com/l/x date=2026-02-30\nhttps://teams.microsoft.com/l/x date=12-06-2026\nhttps://teams.microsoft.com/l/x date=2026-1-6\n",
+      "errors": [{"line": 1, "code": "bad-date"}, {"line": 2, "code": "bad-date"}, {"line": 3, "code": "bad-date"}]
+    },
+    {
+      "name": "unterminated quote",
+      "input": "https://teams.microsoft.com/l/x title=\"EAM Bring Up\n",
+      "errors": [{"line": 1, "code": "unterminated-quote"}]
+    },
+    {
+      "name": "option without a value or glued to a quote",
+      "input": "https://teams.microsoft.com/l/x lonely\nhttps://teams.microsoft.com/l/x title=\"A\"B\n",
+      "errors": [{"line": 1, "code": "bad-option"}, {"line": 2, "code": "bad-option"}]
+    },
+    {
+      "name": "empty option value",
+      "input": "https://teams.microsoft.com/l/x title=\"\"\nhttps://teams.microsoft.com/l/x series=\n",
+      "errors": [{"line": 1, "code": "empty-value"}, {"line": 2, "code": "empty-value"}]
+    },
+    {
+      "name": "a line that is neither setting nor url",
+      "input": "hello world\n",
+      "errors": [{"line": 1, "code": "bad-line"}]
+    },
+    {
+      "name": "every bad line is reported, valid lines are not",
+      "input": "out: a\nout: b\nhttps://teams.microsoft.com/l/ok\nhttp://teams.microsoft.com/l/x\nhttps://teams.microsoft.com/l/x date=nope\n",
+      "errors": [{"line": 2, "code": "duplicate-setting"}, {"line": 4, "code": "not-https"}, {"line": 5, "code": "bad-date"}]
+    }
+  ]
+}
