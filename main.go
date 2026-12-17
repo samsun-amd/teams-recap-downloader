@@ -57,7 +57,14 @@ type options struct {
 	transcriptOnly, noTranscript          bool
 	wait                                  time.Duration
 	interactive, register                 bool
-	saved                                 string // folder run() saved into
+	saved                                 string // folder download() saved into
+	urls                                  []string
+	urlsFile                              string
+	segments                              int
+	skipExisting                          bool
+	explicit                              map[string]bool // flags given on the command line, which beat list file settings
+	// Per-recording values from a list file entry.
+	title, date, series string
 }
 
 // segmentProgress, when set, also receives download progress (meeting-service shows it on its web page).
@@ -73,11 +80,21 @@ func main() {
 		}
 	case strings.HasPrefix(opts.url, protocolScheme+":"):
 		err = runServiceLink(opts.url, opts)
+	case opts.urlsFile != "" || len(opts.urls) > 1:
+		var lf *listFile
+		var prefix string
+		if lf, prefix, err = loadList(opts, os.Stdin); err == nil {
+			err = runBatch(opts, lf, prefix)
+		}
 	case !opts.interactive:
 		err = run(opts)
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
+		var ee *exitError
+		if errors.As(err, &ee) {
+			os.Exit(ee.code)
+		}
 		os.Exit(1)
 	}
 	if opts.interactive {
@@ -91,12 +108,13 @@ func main() {
 	}
 }
 
-// interactiveLoop keeps asking for URLs until the user types q (or stdin closes).
-// Each download gets its own copy of the options so per-run changes do not leak.
+// interactiveLoop keeps asking for URLs until the user types q (or stdin closes). One URL or a pasted list of
+// them (finished by an empty line) is downloaded per round. Each round gets its own copy of the options so
+// per-run changes do not leak.
 func interactiveLoop(opts *options) {
 	in := bufio.NewReader(os.Stdin)
 	for {
-		fmt.Print("\nPaste the recording URL and press Enter (type q to quit):\n> ")
+		fmt.Print("\nPaste one or more recording URLs, then press Enter on an empty line (type q to quit):\n> ")
 		line, readErr := in.ReadString('\n')
 		u := strings.TrimSpace(line)
 		if strings.EqualFold(u, "q") || (u == "" && readErr != nil) {
@@ -104,6 +122,10 @@ func interactiveLoop(opts *options) {
 		}
 		if u == "" {
 			continue
+		}
+		text := u
+		if readErr == nil {
+			text = readPastedList(in, u)
 		}
 		if opts.outDir == "" {
 			dir, err := pickFolder()
@@ -114,8 +136,19 @@ func interactiveLoop(opts *options) {
 			opts.outDir = dir
 		}
 		o := *opts
-		o.url = u
-		if err := run(&o); err != nil {
+		if !strings.Contains(text, "\n") {
+			o.url = text
+			if err := run(&o); err != nil {
+				fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
+			}
+			continue
+		}
+		o.urls, o.urlsFile = strings.Split(text, "\n"), ""
+		lf, prefix, err := loadList(&o, nil)
+		if err == nil {
+			err = runBatch(&o, lf, prefix)
+		}
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
 		}
 	}
@@ -130,24 +163,40 @@ func parseFlags() (*options, error) {
 	flag.StringVar(&o.browser, "browser", "", "path to msedge.exe (default: auto-detect)")
 	flag.StringVar(&o.profile, "profile", filepath.Join(os.Getenv("LOCALAPPDATA"), "teams-recap-dl", "profile"), "browser profile directory")
 	flag.StringVar(&o.ffmpeg, "ffmpeg", "ffmpeg", "path to ffmpeg")
+	flag.StringVar(&o.urlsFile, "urls-file", "", "list file of recordings to download (see the README); - reads it from standard input")
+	flag.IntVar(&o.segments, "segments", 4, "segments downloaded at the same time (1-8)")
+	flag.BoolVar(&o.skipExisting, "skip-existing", true, "skip recordings that an earlier run already downloaded (list runs only)")
 	waitMin := flag.Int("wait", 10, "minutes to wait for sign-in and the player")
 	showVersion := flag.Bool("version", false, "print version")
 	flag.BoolVar(&o.register, "register", false, "register meeting-dl:// links (meeting-service) for this user and exit")
 	flag.BoolVar(&debug, "debug", false, "log captured network events (URLs redacted)")
 	flag.Parse()
+	o.explicit = map[string]bool{}
+	flag.Visit(func(f *flag.Flag) { o.explicit[f.Name] = true })
 	if *showVersion {
 		fmt.Println("teams-recap-dl", version)
 		os.Exit(0)
 	}
 	o.wait = time.Duration(*waitMin) * time.Minute
-	if o.url == "" && flag.NArg() > 0 {
-		o.url = flag.Arg(0)
+	if o.url != "" {
+		o.urls = append(o.urls, o.url)
+	}
+	o.urls = append(o.urls, flag.Args()...)
+	if o.urlsFile != "" && len(o.urls) > 0 {
+		return o, errors.New("give either -urls-file or recording URLs, not both")
+	}
+	if o.segments < 1 || o.segments > 8 {
+		return o, errors.New("-segments must be from 1 to 8")
+	}
+	o.url = ""
+	if len(o.urls) > 0 {
+		o.url = o.urls[0]
 	}
 	if o.transcriptOnly && o.noTranscript {
 		return o, errors.New("-transcript-only and -no-transcript are mutually exclusive")
 	}
 	// Double-clicked or run without a URL: interactive mode (see interactiveLoop).
-	o.interactive = o.url == "" && !o.register
+	o.interactive = len(o.urls) == 0 && o.urlsFile == "" && !o.register
 	if o.outDir == "" && !o.interactive {
 		home, _ := os.UserHomeDir()
 		o.outDir = filepath.Join(home, "Downloads")
@@ -682,6 +731,20 @@ func baseName(title string) string {
 	return title
 }
 
+// recordingName is the folder and file name: the list entry's title when given, else the Teams page title,
+// with the entry's date appended unless the name already carries it.
+func recordingName(o *options, pageTitle string) string {
+	title := o.title
+	if title == "" {
+		title = pageTitle
+	}
+	name := baseName(title)
+	if o.date != "" && !strings.Contains(name, o.date) {
+		name += " " + o.date
+	}
+	return name
+}
+
 // newFolder creates parent/name, appending " (n)" if it already exists.
 func newFolder(parent, name string) (string, error) {
 	for i := 0; ; i++ {
@@ -699,23 +762,40 @@ func newFolder(parent, name string) (string, error) {
 	}
 }
 
-func run(o *options) (err error) {
-	target, err := normalizeURL(o.url)
+// run downloads one recording in its own Edge session.
+func run(o *options) error {
+	if _, err := normalizeURL(o.url); err != nil {
+		return err
+	}
+	s, err := openSession(o)
 	if err != nil {
 		return err
 	}
+	defer s.close()
+	return s.download(o)
+}
+
+// session is one Edge browser (and one sign-in) that can download several recordings, each in its own tab.
+type session struct {
+	ctx          context.Context
+	closeBrowser func()
+	stop         func()
+}
+
+func openSession(o *options) (*session, error) {
 	if !o.transcriptOnly {
 		if _, err := exec.LookPath(o.ffmpeg); err != nil {
-			return fmt.Errorf("ffmpeg not found (%s); install it or pass -ffmpeg <path>", o.ffmpeg)
+			return nil, fmt.Errorf("ffmpeg not found (%s); install it or pass -ffmpeg <path>", o.ffmpeg)
 		}
 	}
 	if o.browser == "" {
+		var err error
 		if o.browser, err = findEdge(); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if err := os.MkdirAll(o.outDir, 0o755); err != nil {
-		return err
+		return nil, err
 	}
 
 	allocOpts := append(chromedp.DefaultExecAllocatorOptions[:],
@@ -734,28 +814,47 @@ func run(o *options) (err error) {
 	// A killed browser leaves the profile marked as crashed, and the next start shows
 	// a "Restore pages?" prompt that can keep the page from reaching SSO.
 	if err := closeStaleBrowser(o.profile); err != nil {
-		return err
+		return nil, err
 	}
 	if err := markProfileClean(o.profile); err != nil {
 		debugf("mark profile clean: %v", err)
 	}
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(), allocOpts...)
-	defer cancelAlloc()
 	ctx, _ := chromedp.NewContext(allocCtx)
 	// chromedp.Cancel closes the browser gracefully (Browser.close) instead of killing it.
 	// It must run once: the signal handler and the deferred call may both reach it.
 	closeBrowser := sync.OnceFunc(func() { chromedp.Cancel(ctx) })
-	defer closeBrowser()
 	// Ctrl+C or closing the console window (SIGTERM on Windows): close the browser cleanly too.
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(sig)
 	go func() {
 		if _, ok := <-sig; ok {
 			fmt.Println("\nInterrupted; closing the browser...")
 			closeBrowser()
 		}
 	}()
+	s := &session{ctx: ctx, closeBrowser: closeBrowser, stop: func() { signal.Stop(sig); cancelAlloc() }}
+	// Start the browser now; recordings then open as tabs of this one browser.
+	if err := chromedp.Run(ctx); err != nil {
+		s.close()
+		return nil, fmt.Errorf("open browser: %s", browserError(err))
+	}
+	return s, nil
+}
+
+func (s *session) close() {
+	s.closeBrowser()
+	s.stop()
+}
+
+// download saves one recording (video and transcript) into a new folder under o.outDir.
+func (s *session) download(o *options) (err error) {
+	target, err := normalizeURL(o.url)
+	if err != nil {
+		return err
+	}
+	ctx, cancelTab := chromedp.NewContext(s.ctx)
+	defer cancelTab()
 
 	st := &liveState{pending: map[network.RequestID]*captured{}, kinds: map[network.RequestID]string{}}
 	listen(ctx, st)
@@ -816,8 +915,15 @@ func run(o *options) (err error) {
 	var title string
 	chromedp.Run(ctx, chromedp.Title(&title))
 	// One folder per download keeps the video and transcript together.
-	name := baseName(title)
-	folder, err := newFolder(o.outDir, name)
+	name := recordingName(o, title)
+	parent := o.outDir
+	if o.series != "" {
+		parent = filepath.Join(o.outDir, baseName(o.series))
+		if err := os.MkdirAll(parent, 0o755); err != nil {
+			return err
+		}
+	}
+	folder, err := newFolder(parent, name)
 	if err != nil {
 		return err
 	}

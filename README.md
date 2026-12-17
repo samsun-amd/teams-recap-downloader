@@ -73,6 +73,8 @@ Without `-out`, files go to your `Downloads` folder.
 | Option | Meaning |
 |---|---|
 | `-out <dir>` | Where to create the meeting folder |
+| `-urls-file <file>` | Download every link in a list file (`-` = standard input); see "Many recordings at once" |
+| `-skip-existing=false` | In a list run, download recordings again even if an earlier run saved them |
 | `-transcript-only` / `-no-transcript` | Download only one part |
 | `-wait <min>` | How long to wait for sign-in and the player (default 10) |
 | `-ffmpeg <path>` | ffmpeg location if it is not on `PATH` |
@@ -83,6 +85,53 @@ Without `-out`, files go to your `Downloads` folder.
 | `-version` | Print the version |
 
 If a folder with the same name exists, ` (1)`, ` (2)`, ... is added — nothing is overwritten.
+
+## Many recordings at once
+
+Give several links, or a list file. The tool opens Edge once (one sign-in), downloads the recordings one after
+another, and keeps going when one of them fails.
+
+```powershell
+teams-recap-dl.exe -out D:\recaps '<link 1>' '<link 2>' '<link 3>'
+teams-recap-dl.exe -urls-file recaps.txt        # a list file (format below)
+Get-Content recaps.txt | teams-recap-dl.exe -urls-file -   # list from standard input
+```
+
+Double-clicked, you can also paste several links at the prompt: paste them all, then press **Enter** on an empty line.
+
+### List file format
+
+Plain text, one thing per line, UTF-8 (a BOM is fine). Lines starting with `#` and empty lines are ignored.
+
+```text
+# recaps.txt
+out: D:\recaps                # where to save; a relative path is relative to this file's folder
+segments: 4                   # optional
+skip-existing: yes            # optional; yes is the default
+
+https://teams.microsoft.com/l/meetingrecap?driveId=...&driveItemId=...&fileUrl=...
+https://teams.microsoft.com/l/meetingrecap?...   title="EAM Bring Up 12-06"   date=2026-12-06
+https://contoso-my.sharepoint.com/:v:/g/personal/...   series="EAM Bring Up at Wistron"
+```
+
+- **Settings** (`name: value`, one per line, only before the first link, each at most once): `out`, `segments`
+  (1-8), `skip-existing` (`yes`/`no`), `ffmpeg`, `browser`. A command-line option beats the file, the file beats the default.
+- **Links** are `https` links to `teams.microsoft.com` or `*.sharepoint.com`, one per line. After the link, optional
+  `key=value` pairs (put a value with spaces in double quotes): `title` names the folder instead of the Teams page title,
+  `date` (`YYYY-MM-DD`) is appended to the folder name unless it already contains it, `series` saves into
+  `<out>\<series>\`.
+- **The whole file is checked before anything is downloaded.** Every bad line is listed with its line number; if there is
+  any, nothing is downloaded (exit code 2).
+
+### Results
+
+- Next to the list file (or in the output folder when the links came from the command line) the tool writes
+  `<name>.results.json` (per link: status `done`, `skipped`, `failed` or `not-run`, the folder, the error) and, when
+  something did not finish, `<name>.failed.txt`. That file is a list file with the same settings, so
+  `teams-recap-dl.exe -urls-file recaps.failed.txt` retries exactly those.
+- Recordings already downloaded by an earlier run are skipped (`.teams-recap-done.json` in the output folder remembers
+  them; a deleted folder is downloaded again). `-skip-existing=false` downloads everything again.
+- Exit code: `0` all done or skipped, `1` some did not finish, `2` the list is invalid.
 
 ## Use with a meeting site
 
