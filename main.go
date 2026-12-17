@@ -33,6 +33,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -362,6 +363,16 @@ type fetcher struct {
 	client  *http.Client
 	mu      sync.Mutex
 	cookies map[string]string // host -> Cookie header
+	workers int               // segments fetched at the same time; below 2 means one by one
+	slow    atomic.Bool       // set once the server pushes back (HTTP 429, or a round with no progress): one at a time from then on
+}
+
+// window is how many segments may be in flight now.
+func (f *fetcher) window() int {
+	if f.slow.Load() || f.workers < 1 {
+		return 1
+	}
+	return f.workers
 }
 
 func (f *fetcher) cookieHeader(rawURL string) string {
@@ -433,11 +444,15 @@ func (f *fetcher) get(rawURL string, base map[string]string, withToken bool) ([]
 var retryUnit = time.Second
 
 // fetchSegment mirrors the player: same headers, same token mode first, then the other mode.
-func (f *fetcher) fetchSegment(rawURL, label string) ([]byte, error) {
+// stop, when it returns true, abandons the fetch (the caller no longer needs the segment).
+func (f *fetcher) fetchSegment(rawURL, label string, stop func() bool) ([]byte, error) {
 	last := ""
 	for attempt := 0; attempt < 6; attempt++ {
 		if f.ctx.Err() != nil {
 			return nil, errors.New("browser closed")
+		}
+		if stop != nil && stop() {
+			return nil, errors.New("stopped")
 		}
 		manifest, _, seg, _ := f.st.get()
 		base := seg
@@ -451,6 +466,9 @@ func (f *fetcher) fetchSegment(rawURL, label string) ([]byte, error) {
 				return body, nil
 			}
 			last = msg
+			if strings.HasPrefix(msg, "HTTP 429") {
+				f.slow.Store(true)
+			}
 		}
 		f.resetCookies()
 		time.Sleep(time.Duration(2<<attempt) * retryUnit)
@@ -935,7 +953,7 @@ func (s *session) download(o *options) (err error) {
 	}()
 	outBase := filepath.Join(folder, name)
 
-	f := &fetcher{ctx: ctx, st: st, client: &http.Client{Timeout: 90 * time.Second}, cookies: map[string]string{}}
+	f := &fetcher{ctx: ctx, st: st, client: &http.Client{Timeout: 90 * time.Second}, cookies: map[string]string{}, workers: o.segments}
 	key, bootIV := playerKey(ctx)
 
 	manifest, transcript, _, _ := st.get()
@@ -1214,8 +1232,11 @@ func downloadTrack(f *fetcher, t track, key, iv []byte, path string) error {
 		after, _ := readState(path+".state", len(t.urls))
 		if after > before {
 			stalls = 0
-		} else if stalls++; stalls >= maxStalls {
-			return fmt.Errorf("%w (progress saved; run again with the same URL to resume)", err)
+		} else {
+			f.slow.Store(true)
+			if stalls++; stalls >= maxStalls {
+				return fmt.Errorf("%w (progress saved; run again with the same URL to resume)", err)
+			}
 		}
 		fmt.Printf("\n%v; retrying from segment %d in 15s\n", err, after)
 		time.Sleep(15 * retryUnit)
@@ -1244,17 +1265,38 @@ func downloadSegments(f *fetcher, t track, key, iv []byte, path string) error {
 	if n > 0 && n < len(t.urls) {
 		fmt.Printf("%s: resuming at segment %d/%d\n", t.kind, n, total)
 	}
-	// ponytail: serial download; add bounded parallelism if long recordings are too slow.
-	for i := n; i < len(t.urls); i++ {
-		u := t.urls[i]
-		label := fmt.Sprintf("%s segment %d", t.kind, i)
+	// Fetching runs ahead in a window of f.window() segments; decrypting and writing stay in order, so the
+	// checkpoint (segments written so far) means the same as for a one-by-one download.
+	type fetched struct {
+		enc []byte
+		err error
+	}
+	var abort atomic.Bool
+	defer abort.Store(true)
+	pending := map[int]chan fetched{}
+	labelOf := func(i int) string {
 		if i == 0 {
-			label = t.kind + " init"
+			return t.kind + " init"
 		}
-		enc, err := f.fetchSegment(u, label)
-		if err != nil {
-			return fetchError{err}
+		return fmt.Sprintf("%s segment %d", t.kind, i)
+	}
+	next := n
+	for i := n; i < len(t.urls); i++ {
+		for ; next < len(t.urls) && next < i+f.window(); next++ {
+			ch := make(chan fetched, 1)
+			pending[next] = ch
+			go func(u, label string) {
+				enc, err := f.fetchSegment(u, label, abort.Load)
+				ch <- fetched{enc, err}
+			}(t.urls[next], labelOf(next))
 		}
+		label := labelOf(i)
+		r := <-pending[i]
+		delete(pending, i)
+		if r.err != nil {
+			return fetchError{r.err}
+		}
+		enc := r.enc
 		plain, err := decrypt(enc, key, iv)
 		if err != nil {
 			return fmt.Errorf("%s: %w", label, err)

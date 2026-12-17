@@ -73,6 +73,7 @@ Without `-out`, files go to your `Downloads` folder.
 | Option | Meaning |
 |---|---|
 | `-out <dir>` | Where to create the meeting folder |
+| `-segments <n>` | Segments downloaded at the same time, 1-8 (default 4); 1 downloads one by one |
 | `-urls-file <file>` | Download every link in a list file (`-` = standard input); see "Many recordings at once" |
 | `-skip-existing=false` | In a list run, download recordings again even if an earlier run saved them |
 | `-transcript-only` / `-no-transcript` | Download only one part |
@@ -196,7 +197,10 @@ Pressing **Ctrl+C** stops the download and closes the Edge window cleanly.
    (`g_streamBootstrapContent.dashConfig.cdnDecryptionKey`, falling back to the
    manifest `keyUriTemplate`).
 5. Segments are fetched with the browser's cookies and the player's live request
-   headers (`X-Spopactoken`), decrypted, and muxed with `ffmpeg -c copy`.
+   headers (`X-Spopactoken`), decrypted, and muxed with `ffmpeg -c copy`. Up to
+   `-segments` (default 4) segments are fetched at the same time but decrypted and
+   written in order, so the checkpoint below counts segments written in a row. After an
+   `HTTP 429` or a round without progress, the rest of that recording is fetched one at a time.
    Each track is written to `partial\<key>\<kind>.mp4` (`<key>` is derived from the
    drive item in the segment URL path, not the per-session query string) with a
    `<kind>.mp4.state` checkpoint (`<segment count> <segments written> <file size>`)
