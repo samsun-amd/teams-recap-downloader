@@ -43,7 +43,7 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-const version = "1.3.0"
+const version = "1.4.0"
 
 var (
 	manifestRE   = regexp.MustCompile(`(?i)/transform/videomanifest\?`)
