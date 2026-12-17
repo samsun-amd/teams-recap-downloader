@@ -101,7 +101,8 @@ teams-recap-dl.exe -urls-file recaps.txt        # a list file (format below)
 Get-Content recaps.txt | teams-recap-dl.exe -urls-file -   # list from standard input
 ```
 
-Double-clicked, you can also paste several links at the prompt: paste them all, then press **Enter** on an empty line.
+Double-clicked, paste one link or several at the prompt and press **Enter**: links that arrive together (a multi-line paste, or
+several links on one line separated by spaces) are taken as one list, a single link starts after a moment. Type `v` for the version.
 
 ### List file format
 
