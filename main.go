@@ -42,7 +42,7 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-const version = "1.4.2"
+const version = "1.4.3"
 
 var (
 	manifestRE   = regexp.MustCompile(`(?i)/transform/videomanifest\?`)
@@ -109,16 +109,30 @@ func main() {
 	}
 }
 
+// isVersionCommand reports whether a typed line asks for the version.
+func isVersionCommand(line string) bool {
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "v", "-v", "--v", "version", "-version", "--version":
+		return true
+	}
+	return false
+}
+
 // interactiveLoop keeps asking for URLs until the user types q (or stdin closes). One URL, or several pasted at once, is
 // downloaded per round (see collectPaste). Each round gets its own copy of the options so per-run changes do not leak.
 func interactiveLoop(opts *options) {
 	lines := startLineReader(os.Stdin)
+	fmt.Println("teams-recap-dl", version)
 	for {
-		fmt.Print("\nPaste one or more recording URLs and press Enter (type q to quit):\n> ")
+		fmt.Print("\nPaste one or more recording URLs and press Enter (type q to quit, v for the version):\n> ")
 		line, ok := <-lines
 		u := strings.TrimSpace(line)
 		if !ok || strings.EqualFold(u, "q") {
 			return
+		}
+		if isVersionCommand(u) {
+			fmt.Println("teams-recap-dl", version)
+			continue
 		}
 		if u == "" {
 			continue
@@ -165,6 +179,7 @@ func parseFlags() (*options, error) {
 	flag.BoolVar(&o.skipExisting, "skip-existing", true, "skip recordings that an earlier run already downloaded (list runs only)")
 	waitMin := flag.Int("wait", 10, "minutes to wait for sign-in and the player")
 	showVersion := flag.Bool("version", false, "print version")
+	flag.BoolVar(showVersion, "v", false, "print version (same as -version)")
 	flag.BoolVar(&o.register, "register", false, "register meeting-dl:// links (meeting-service) for this user and exit")
 	flag.BoolVar(&debug, "debug", false, "log captured network events (URLs redacted)")
 	flag.Parse()

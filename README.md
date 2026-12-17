@@ -86,7 +86,7 @@ Without `-out`, files go to your `Downloads` folder.
 | `-profile <dir>` | Browser profile to use (default `%LOCALAPPDATA%\teams-recap-dl\profile`) |
 | `-debug` | Print network diagnostics (contains file IDs — do not share publicly) |
 | `-register` | Register `meeting-dl://` links for this user (see "Use with a meeting site") and exit |
-| `-version` | Print the version |
+| `-version` / `-v` | Print the version (in the interactive prompt type `v`, `-v` or `version`; the version is also shown when it starts) |
 
 If a folder with the same name exists, ` (1)`, ` (2)`, ... is added — nothing is overwritten.
 

@@ -318,3 +318,16 @@ func TestWithResumeReopensOnlyAResumableFailure(t *testing.T) {
 		t.Fatalf("a closed browser is not retried: calls=%d", calls)
 	}
 }
+
+func TestIsVersionCommand(t *testing.T) {
+	for _, in := range []string{"v", "V", "-v", "--version", " version ", "-version"} {
+		if !isVersionCommand(in) {
+			t.Errorf("%q should ask for the version", in)
+		}
+	}
+	for _, in := range []string{"", "q", "https://teams.microsoft.com/l/x", "vv", "verbose"} {
+		if isVersionCommand(in) {
+			t.Errorf("%q must not ask for the version", in)
+		}
+	}
+}
