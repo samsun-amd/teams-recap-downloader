@@ -42,7 +42,7 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-const version = "1.4.1"
+const version = "1.4.2"
 
 var (
 	manifestRE   = regexp.MustCompile(`(?i)/transform/videomanifest\?`)
@@ -65,6 +65,7 @@ type options struct {
 	explicit                              map[string]bool // flags given on the command line, which beat list file settings
 	// Per-recording values from a list file entry.
 	title, date, series string
+	folder              string // when set, download() saves into this existing folder (a reopened attempt continues in it)
 }
 
 // segmentProgress, when set, also receives download progress (meeting-service shows it on its web page).
@@ -122,7 +123,7 @@ func interactiveLoop(opts *options) {
 		if u == "" {
 			continue
 		}
-		text := collectPaste(lines, u, pasteWait)
+		text := splitURLs(collectPaste(lines, u, pasteWait))
 		if opts.outDir == "" {
 			dir, err := pickFolder()
 			if err != nil {
@@ -353,13 +354,21 @@ func listen(ctx context.Context, st *liveState) {
 // ---------- HTTP with browser cookies ----------
 
 type fetcher struct {
-	ctx     context.Context
-	st      *liveState
-	client  *http.Client
-	mu      sync.Mutex
-	cookies map[string]string // host -> Cookie header
-	workers int               // segments fetched at the same time; below 2 means one by one
-	slow    atomic.Bool       // set once the server pushes back (HTTP 429, or a round with no progress): one at a time from then on
+	ctx      context.Context
+	st       *liveState
+	client   *http.Client
+	mu       sync.Mutex
+	cookies  map[string]string // host -> Cookie header
+	workers  int               // segments fetched at the same time; below 2 means one by one
+	slow     atomic.Bool       // set once the server pushes back (HTTP 429, or a round with no progress): one at a time from then on
+	inflight atomic.Int32      // segment requests being fetched right now
+}
+
+// slowDown makes the rest of this recording download one segment at a time, and says why (once).
+func (f *fetcher) slowDown(reason string) {
+	if !f.slow.Swap(true) {
+		fmt.Printf("\nSlowing down to one segment at a time (%s).\n", reason)
+	}
 }
 
 // window is how many segments may be in flight now.
@@ -462,9 +471,10 @@ func (f *fetcher) fetchSegment(rawURL, label string, stop func() bool) ([]byte, 
 			}
 			last = msg
 			if strings.HasPrefix(msg, "HTTP 429") {
-				f.slow.Store(true)
+				f.slowDown("HTTP 429: the server asked for fewer requests")
 			}
 		}
+		fmt.Printf("\n%s: %s; retry %d/6 in %ds\n", label, last, attempt+1, 2<<attempt)
 		f.resetCookies()
 		time.Sleep(time.Duration(2<<attempt) * retryUnit)
 	}
@@ -860,8 +870,34 @@ func (s *session) close() {
 	s.stop()
 }
 
-// download saves one recording (video and transcript) into a new folder under o.outDir.
-func (s *session) download(o *options) (err error) {
+// maxReopens is how often a recording whose authorization expired is reopened and continued by itself.
+const maxReopens = 3
+
+// download saves one recording. When the download gives up because the authorization went stale (HTTP 401 and no progress), the
+// page is opened again for a fresh session and the saved segments are continued: the same as running the link again by hand.
+func (s *session) download(o *options) error {
+	return withResume(maxReopens, func() bool { return s.ctx.Err() != nil }, func(attempt int) error {
+		if attempt > 0 {
+			fmt.Printf("\nThe authorization expired; reopening the recording and continuing (%d/%d)...\n", attempt, maxReopens)
+			o.folder = o.saved
+		}
+		return s.downloadOnce(o)
+	})
+}
+
+// withResume runs fn, and again (up to max more times) while it fails with a resumeError and the browser is still there.
+func withResume(max int, stopped func() bool, fn func(attempt int) error) error {
+	for attempt := 0; ; attempt++ {
+		err := fn(attempt)
+		var re resumeError
+		if err == nil || !errors.As(err, &re) || attempt >= max || stopped() {
+			return err
+		}
+	}
+}
+
+// downloadOnce saves one recording (video and transcript) into a new folder under o.outDir, or into o.folder.
+func (s *session) downloadOnce(o *options) (err error) {
 	target, err := normalizeURL(o.url)
 	if err != nil {
 		return err
@@ -936,9 +972,11 @@ func (s *session) download(o *options) (err error) {
 			return err
 		}
 	}
-	folder, err := newFolder(parent, name)
-	if err != nil {
-		return err
+	folder := o.folder
+	if folder == "" {
+		if folder, err = newFolder(parent, name); err != nil {
+			return err
+		}
 	}
 	o.saved = folder
 	defer func() {
@@ -1211,6 +1249,11 @@ type fetchError struct{ error }
 
 func (e fetchError) Unwrap() error { return e.error }
 
+// resumeError marks a download that gave up but kept its progress: opening the recording again continues it.
+type resumeError struct{ error }
+
+func (e resumeError) Unwrap() error { return e.error }
+
 // maxStalls is how many rounds in a row may end without a single new segment.
 const maxStalls = 3
 
@@ -1228,9 +1271,9 @@ func downloadTrack(f *fetcher, t track, key, iv []byte, path string) error {
 		if after > before {
 			stalls = 0
 		} else {
-			f.slow.Store(true)
+			f.slowDown("a round without progress")
 			if stalls++; stalls >= maxStalls {
-				return fmt.Errorf("%w (progress saved; run again with the same URL to resume)", err)
+				return resumeError{fmt.Errorf("%w (progress saved; run again with the same URL to resume)", err)}
 			}
 		}
 		fmt.Printf("\n%v; retrying from segment %d in 15s\n", err, after)
@@ -1275,13 +1318,18 @@ func downloadSegments(f *fetcher, t track, key, iv []byte, path string) error {
 		}
 		return fmt.Sprintf("%s segment %d", t.kind, i)
 	}
+	stats := newTransferStats(t.kind, total, n)
+	stopStatus := stats.run(f, time.Second)
+	defer stopStatus()
 	next := n
 	for i := n; i < len(t.urls); i++ {
 		for ; next < len(t.urls) && next < i+f.window(); next++ {
 			ch := make(chan fetched, 1)
 			pending[next] = ch
 			go func(u, label string) {
+				f.inflight.Add(1)
 				enc, err := f.fetchSegment(u, label, abort.Load)
+				f.inflight.Add(-1)
 				ch <- fetched{enc, err}
 			}(t.urls[next], labelOf(next))
 		}
@@ -1306,14 +1354,8 @@ func downloadSegments(f *fetcher, t track, key, iv []byte, path string) error {
 		if i%10 == 0 {
 			writeState(statePath, len(t.urls), n, size)
 		}
-		if i%10 == 0 || i == total {
-			fmt.Printf("\r%s: %d/%d (%d%%)   ", t.kind, i, total, i*100/max(total, 1))
-			if segmentProgress != nil {
-				segmentProgress(t.kind, i, total)
-			}
-		}
+		stats.add(len(plain), n)
 	}
-	fmt.Println()
 	return nil
 }
 

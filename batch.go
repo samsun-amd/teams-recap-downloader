@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -350,3 +351,8 @@ func collectPaste(lines <-chan string, first string, wait time.Duration) string 
 		}
 	}
 }
+
+var nextURLRE = regexp.MustCompile(`[ \t]+(https?://)`)
+
+// splitURLs puts every link on its own line, so several links pasted on one line (separated by spaces) are not read as one.
+func splitURLs(text string) string { return nextURLRE.ReplaceAllString(text, "\n$1") }

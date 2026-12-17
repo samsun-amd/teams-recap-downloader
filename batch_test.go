@@ -277,3 +277,44 @@ func TestStartLineReaderTrimsAndEnds(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestSplitURLsSeparatesLinksPastedOnOneLine(t *testing.T) {
+	a, b := "https://teams.microsoft.com/l/meetingrecap?x=1&y=2", "https://teams.microsoft.com/l/meetingrecap?x=3"
+	if got := splitURLs(a + " " + b + "\t" + b); got != a+"\n"+b+"\n"+b {
+		t.Fatalf("got %q", got)
+	}
+	// Options after a link stay with it; a single link and lines already apart are unchanged.
+	if got := splitURLs(a + ` title="A B" date=2026-12-01` + "\n" + b); got != a+` title="A B" date=2026-12-01`+"\n"+b {
+		t.Fatalf("got %q", got)
+	}
+	if got := splitURLs(a); got != a {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestWithResumeReopensOnlyAResumableFailure(t *testing.T) {
+	stale := resumeError{errors.New("HTTP 401 (progress saved)")}
+	calls := 0
+	err := withResume(3, func() bool { return false }, func(attempt int) error {
+		calls++
+		if attempt < 2 {
+			return stale
+		}
+		return nil
+	})
+	if err != nil || calls != 3 {
+		t.Fatalf("a download that recovers on the third try: err=%v calls=%d", err, calls)
+	}
+	calls = 0
+	if err := withResume(3, func() bool { return false }, func(int) error { calls++; return stale }); err == nil || calls != 4 {
+		t.Fatalf("it must give up after 3 reopenings: err=%v calls=%d", err, calls)
+	}
+	calls = 0
+	if err := withResume(3, func() bool { return false }, func(int) error { calls++; return errors.New("no transcript found") }); err == nil || calls != 1 {
+		t.Fatalf("another error is not retried: calls=%d", calls)
+	}
+	calls = 0
+	if err := withResume(3, func() bool { return true }, func(int) error { calls++; return stale }); err == nil || calls != 1 {
+		t.Fatalf("a closed browser is not retried: calls=%d", calls)
+	}
+}

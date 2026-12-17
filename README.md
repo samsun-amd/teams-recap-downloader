@@ -52,7 +52,10 @@ Windows may warn about an unrecognized app because the file is not code-signed:
    paste another one right away (the folder from step 4 is reused). Type `q`
    and press **Enter** to quit.
 
-A 25-minute meeting typically takes a few minutes.
+A 25-minute meeting typically takes a few minutes. While downloading, one status line updates every second:
+`video 1203/2401 (50%)  in flight 4/4  3.2 seg/s  2.4 MB/s  ETA 6m12s`. **in flight x/y** is how many segments are being fetched
+right now out of how many are allowed (`(slowed)` after the server pushed back, with the reason printed above), and
+`waiting Ns for the next segment` appears when nothing has arrived for 5 s or more.
 
 If a download fails partway (network error, `HTTP 401`, window closed), the segments
 already downloaded are kept in `%LOCALAPPDATA%\teams-recap-dl\partial`. Paste the same
@@ -173,6 +176,7 @@ on the site. Keep the PC awake and the window open until it says `Finished`.
 | `WARN: no transcript found` | The recording has no transcript; only the video is saved. If you know it has one, update to v1.2.1 or later (v1.2.0 and earlier saved only the video when the Edge window was minimized) |
 | `Edge failed to start` | Close any Edge window opened by the tool, then run again. Make sure you are on v1.0.1 or later (v1.0.0 failed this way when started by double-click) |
 | `Closing a previous Edge window...` | Normal: an Edge from an earlier run was still open and is closed first |
+| `The authorization expired; reopening the recording and continuing (n/3)...` | Normal on long recordings: `HTTP 401` means Teams' token went stale, so the page is opened again for a fresh one and the saved segments are continued (up to 3 times in a row) |
 | `... (progress saved; run again with the same URL to resume)` | Paste the same link again; the download continues from the saved segments |
 | Signed in with the wrong account, or stuck at login | Close the tool, delete `%LOCALAPPDATA%\teams-recap-dl\profile`, run again |
 
