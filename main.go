@@ -10,7 +10,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -43,7 +42,7 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-const version = "1.4.0"
+const version = "1.4.1"
 
 var (
 	manifestRE   = regexp.MustCompile(`(?i)/transform/videomanifest\?`)
@@ -109,25 +108,21 @@ func main() {
 	}
 }
 
-// interactiveLoop keeps asking for URLs until the user types q (or stdin closes). One URL or a pasted list of
-// them (finished by an empty line) is downloaded per round. Each round gets its own copy of the options so
-// per-run changes do not leak.
+// interactiveLoop keeps asking for URLs until the user types q (or stdin closes). One URL, or several pasted at once, is
+// downloaded per round (see collectPaste). Each round gets its own copy of the options so per-run changes do not leak.
 func interactiveLoop(opts *options) {
-	in := bufio.NewReader(os.Stdin)
+	lines := startLineReader(os.Stdin)
 	for {
-		fmt.Print("\nPaste one or more recording URLs, then press Enter on an empty line (type q to quit):\n> ")
-		line, readErr := in.ReadString('\n')
+		fmt.Print("\nPaste one or more recording URLs and press Enter (type q to quit):\n> ")
+		line, ok := <-lines
 		u := strings.TrimSpace(line)
-		if strings.EqualFold(u, "q") || (u == "" && readErr != nil) {
+		if !ok || strings.EqualFold(u, "q") {
 			return
 		}
 		if u == "" {
 			continue
 		}
-		text := u
-		if readErr == nil {
-			text = readPastedList(in, u)
-		}
+		text := collectPaste(lines, u, pasteWait)
 		if opts.outDir == "" {
 			dir, err := pickFolder()
 			if err != nil {

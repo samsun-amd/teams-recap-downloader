@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -10,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRecordingKeys(t *testing.T) {
@@ -243,14 +243,37 @@ func TestLoadListRejectsTheWholeFileAndAppliesSettings(t *testing.T) {
 	}
 }
 
-func TestReadPastedListEndsAtAnEmptyLine(t *testing.T) {
-	in := bufio.NewReader(strings.NewReader("u2\n\r\nu3\n\nafter\n"))
-	// "u2" and a blank line: the list is u1,u2; u3 stays for the next prompt.
-	if got := readPastedList(in, "u1"); got != "u1\nu2" {
+func TestCollectPasteTakesAPasteAndDoesNotWaitForASingleURL(t *testing.T) {
+	// A paste arrives at once: all lines are taken; one that comes after a pause stays for the next prompt.
+	lines := make(chan string)
+	go func() { lines <- "u2"; lines <- "u3"; time.Sleep(300 * time.Millisecond); lines <- "late" }()
+	if got := collectPaste(lines, "u1", 80*time.Millisecond); got != "u1\nu2\nu3" {
 		t.Fatalf("got %q", got)
 	}
-	rest, _ := in.ReadString('\n')
-	if rest != "u3\n" {
-		t.Fatalf("next prompt would read %q", rest)
+	if next := <-lines; next != "late" {
+		t.Fatalf("the next prompt would read %q", next)
+	}
+	// A single URL: nothing follows, so it starts after the pause, with no second Enter.
+	start := time.Now()
+	if got := collectPaste(make(chan string), "only", 50*time.Millisecond); got != "only" || time.Since(start) > time.Second {
+		t.Fatalf("got %q after %v", got, time.Since(start))
+	}
+	// An empty line ends the list at once.
+	blank := make(chan string, 3)
+	blank <- "u2"
+	blank <- ""
+	blank <- "after"
+	if got := collectPaste(blank, "u1", time.Hour); got != "u1\nu2" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestStartLineReaderTrimsAndEnds(t *testing.T) {
+	var got []string
+	for line := range startLineReader(strings.NewReader("a\r\n\n  b  \nlast-without-newline")) {
+		got = append(got, line)
+	}
+	if strings.Join(got, "|") != "a||b|last-without-newline" {
+		t.Fatalf("got %q", got)
 	}
 }

@@ -312,16 +312,41 @@ func runBatch(o *options, lf *listFile, prefix string) error {
 	return finishBatch(o, results, prefix, os.Stdout)
 }
 
-// readPastedList reads lines until an empty line (or the end of input) for the interactive prompt.
-func readPastedList(in *bufio.Reader, first string) string {
-	lines := []string{first}
-	for {
-		line, err := in.ReadString('\n')
-		if t := strings.TrimSpace(line); t != "" {
-			lines = append(lines, t)
+// pasteWait is how long the prompt waits for more lines after the first: a paste arrives all at once, typing does not.
+const pasteWait = 400 * time.Millisecond
+
+// startLineReader reads lines in the background so a prompt can wait for them with a timeout; the channel closes at the end of input.
+func startLineReader(r io.Reader) <-chan string {
+	lines := make(chan string)
+	go func() {
+		defer close(lines)
+		in := bufio.NewReader(r)
+		for {
+			line, err := in.ReadString('\n')
+			if strings.TrimSpace(line) != "" || err == nil {
+				lines <- strings.TrimSpace(line)
+			}
+			if err != nil {
+				return
+			}
 		}
-		if err != nil || strings.TrimSpace(line) == "" {
-			return strings.Join(lines, "\n")
+	}()
+	return lines
+}
+
+// collectPaste gathers the lines that follow `first` right away (a pasted list). An empty line or a pause longer than wait ends it,
+// so a single pasted URL starts as soon as the pause passes, without a second Enter.
+func collectPaste(lines <-chan string, first string, wait time.Duration) string {
+	all := []string{first}
+	for {
+		select {
+		case line, ok := <-lines:
+			if !ok || line == "" {
+				return strings.Join(all, "\n")
+			}
+			all = append(all, line)
+		case <-time.After(wait):
+			return strings.Join(all, "\n")
 		}
 	}
 }
