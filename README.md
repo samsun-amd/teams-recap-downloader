@@ -143,16 +143,19 @@ https://contoso-my.sharepoint.com/:v:/g/personal/...   series="EAM Bring Up at W
 A meeting-service web page can hand a Teams recording to this tool so the site can summarize it. The
 recording is still downloaded on your PC with your own sign-in; the site never gets your credentials.
 
-1. Run `teams-recap-dl.exe` once by double-clicking it. This registers `meeting-dl://` links for your
-   Windows user (no admin rights; `-register` does only this step).
-2. On the meeting site, paste the Teams link and press **開啟下載器**. Allow the browser to open
-   `teams-recap-dl`.
-3. The first time a site is used, the tool shows its address and asks `Upload there? [y/N]`. Answer `y`
+1. On the meeting site, paste the Teams link and create the job. The job card shows one PowerShell
+   command; set where your `teams-recap-dl.exe` is in the card, then copy the command and run it in
+   PowerShell.
+2. The first time a site is used, the tool shows its address and asks `Upload there? [y/N]`. Answer `y`
    only for your team's site; the answer is remembered in
    `%LOCALAPPDATA%\teams-recap-dl\trusted-servers.txt` (delete a line to forget a site).
-4. The tool downloads as usual into `%LOCALAPPDATA%\teams-recap-dl\service\<job>`, uploads the video
-   and transcript to that job, reports progress to the page, and deletes the local copy after the upload.
-   If the upload fails, the files are kept there and the path is printed.
+3. The tool downloads as usual into `%LOCALAPPDATA%\teams-recap-dl\service\<job>`
+   (`service\batch-<batch>\<job>` for a batch), uploads the video and transcript to that job, reports
+   progress to the page, and deletes the local copy after the upload. If the upload fails, the files are
+   kept there and the path is printed.
+
+The page also has a one-click button (**改用一鍵開啟**). It needs `meeting-dl://` links registered for your
+Windows user: double-click the exe once, or run it with `-register` (no admin rights).
 
 The link carries a one-time token for that one job; it stops working after the upload or when the page
 issues a new link.
@@ -164,7 +167,7 @@ For many recordings the site can create a batch from a list (the format above) a
 still waiting, then for each recording in the site's order: downloads it with your Edge sign-in (one Edge window for the whole
 batch), uploads it to its job, reports progress to the page and deletes the local copy. A recording that fails is reported on
 the page and the run goes on; the summary at the end lists them, and **running the same command again does only the
-recordings that are still waiting**. The batch token works for that batch only, for 7 days, and stops when the batch is stopped
+recordings that are still waiting**; a download that stopped partway resumes from its saved segments. The batch token works for that batch only, for 7 days, and stops when the batch is stopped
 on the site. Keep the PC awake and the window open until it says `Finished`.
 
 ## Troubleshooting
