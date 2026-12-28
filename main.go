@@ -42,7 +42,7 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-const version = "1.4.3"
+const version = "1.4.4"
 
 var (
 	manifestRE   = regexp.MustCompile(`(?i)/transform/videomanifest\?`)
@@ -783,8 +783,11 @@ func recordingName(o *options, pageTitle string) string {
 	return name
 }
 
-// newFolder creates parent/name, appending " (n)" if it already exists.
+// newFolder creates parent/name (and parent if needed), appending " (n)" if it already exists.
 func newFolder(parent, name string) (string, error) {
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return "", err
+	}
 	for i := 0; ; i++ {
 		dir := filepath.Join(parent, name)
 		if i > 0 {
@@ -983,9 +986,6 @@ func (s *session) downloadOnce(o *options) (err error) {
 	parent := o.outDir
 	if o.series != "" {
 		parent = filepath.Join(o.outDir, baseName(o.series))
-		if err := os.MkdirAll(parent, 0o755); err != nil {
-			return err
-		}
 	}
 	folder := o.folder
 	if folder == "" {

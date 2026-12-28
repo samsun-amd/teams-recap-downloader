@@ -145,9 +145,6 @@ func fakeBrowser(fail map[string]error) func(*options) error {
 		if o.series != "" {
 			parent = filepath.Join(parent, o.series)
 		}
-		if err := os.MkdirAll(parent, 0o755); err != nil {
-			return err
-		}
 		folder, err := newFolder(parent, name)
 		if err != nil {
 			return err
