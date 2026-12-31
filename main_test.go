@@ -204,3 +204,35 @@ func TestDownloadTrackResumes(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordingStart(t *testing.T) {
+	want := time.Date(2026, 12, 21, 2, 0, 35, 0, time.UTC)
+	manifest := &captured{url: "https://media.svc.ms/transform/videomanifest?docid=" + url.QueryEscape("https://a.sharepoint.com:443/personal/u/_api/v2.0/drives/b!d/items/01A?version=Published&tempauth=x")}
+	reply := func(body string, err error) func(string) ([]byte, error) {
+		return func(u string) ([]byte, error) {
+			if u != "https://a.sharepoint.com:443/personal/u/_api/v2.1/drives/b%21d/items/01A?$select=name,media" {
+				t.Errorf("asked %s", u)
+			}
+			return []byte(body), err
+		}
+	}
+	record := `{"name":"Sync-20261220_180035-Meeting Recording.mp4","media":{"recordingStartDateTime":"2026-12-21T02:00:35Z"}}`
+	for name, tc := range map[string]struct {
+		manifest *captured
+		title    string
+		get      func(string) ([]byte, error)
+		want     time.Time
+	}{
+		"SharePoint's record":              {manifest, "Sync-20261220_180035-Meeting Recording", reply(record, nil), want},
+		"no record, UTC file name":         {manifest, "Sync", reply(`{"name":"Sync-20261221_020035UTC-Meeting Recording.mp4"}`, nil), want},
+		"no answer, UTC page title":        {manifest, "Sync-20261221_020035UTC-Meeting Recording.mp4", reply("", errors.New("HTTP 403")), want},
+		"local name without a time zone":   {manifest, "Sync-20261221_100035-Meeting Recording.mp4", reply("{}", nil), time.Time{}},
+		"another host is not asked":        {&captured{url: "https://media.svc.ms/x?docid=https%3A%2F%2Fevil.example%2F_api"}, "Sync", func(string) ([]byte, error) { t.Error("asked another host"); return nil, nil }, time.Time{}},
+		"transcript only, without a video": {nil, "Sync", reply("", nil), time.Time{}},
+	} {
+		got, _ := time.Parse(time.RFC3339, recordingStart(tc.manifest, tc.title, tc.get))
+		if !got.Equal(tc.want) {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}

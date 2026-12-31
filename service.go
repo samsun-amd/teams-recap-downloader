@@ -149,7 +149,7 @@ func (c *countingReader) Read(p []byte) (int, error) {
 }
 
 // upload streams the video (and transcript, if any) as multipart form fields "media" and "transcript".
-func (c *serviceClient) upload(video, transcript, title string) error {
+func (c *serviceClient) upload(video, transcript, title, started string) error {
 	stat, err := os.Stat(video)
 	if err != nil {
 		return err
@@ -211,6 +211,9 @@ func (c *serviceClient) upload(video, transcript, title string) error {
 	req.Header.Set("Authorization", "Bearer "+c.link.token)
 	req.Header.Set("Content-Type", form.FormDataContentType())
 	req.Header.Set("X-Meeting-Title", url.PathEscape(title))
+	if started != "" {
+		req.Header.Set("X-Meeting-Started", started)
+	}
 	res, err := (&http.Client{}).Do(req) // no timeout: a long recording takes a while to upload
 	if err != nil {
 		return fmt.Errorf("upload failed: %w", err)
@@ -294,7 +297,7 @@ func runServiceLink(raw string, base *options) error {
 		c.progress("下載失敗："+err.Error(), 0, 0)
 		return err
 	}
-	if err := c.upload(video, transcript, title); err != nil {
+	if err := c.upload(video, transcript, title, o.started); err != nil {
 		c.progress("上傳失敗："+err.Error(), 0, 0)
 		return fmt.Errorf("%w (the files are kept in %s)", err, o.saved)
 	}

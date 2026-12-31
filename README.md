@@ -150,8 +150,8 @@ recording is still downloaded on your PC with your own sign-in; the site never g
    asks `Upload there? [y/N]`. Answer `y` only for your team's site; the answer is remembered in
    `%LOCALAPPDATA%\teams-recap-dl\trusted-servers.txt` (delete a line to forget a site).
 3. The tool downloads as usual into `%LOCALAPPDATA%\teams-recap-dl\service\<job>`
-   (`service\batch-<batch>\<job>` for a batch), uploads the video and transcript to that job, reports
-   progress to the page, and deletes the local copy after the upload. If the upload fails, the files are
+   (`service\batch-<batch>\<job>` for a batch), uploads the video, the transcript and the time the
+   recording started to that job, reports progress to the page, and deletes the local copy after the upload. If the upload fails, the files are
    kept there and the path is printed.
 
 A `meeting-dl://` link can also be passed as the only argument, or opened from anywhere after `-register` (no admin rights).

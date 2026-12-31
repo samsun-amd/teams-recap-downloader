@@ -125,7 +125,7 @@ func deliverOne(c *serviceClient, j manifestJob, maxUploadMB int64, base *option
 	if st, err := os.Stat(video); err == nil && maxUploadMB > 0 && st.Size() > maxUploadMB<<20 {
 		return fmt.Errorf("the recording is %d MB but the site accepts at most %d MB (the file is kept in %s)", st.Size()>>20, maxUploadMB, o.saved)
 	}
-	if err := c.upload(video, transcript, title); err != nil {
+	if err := c.upload(video, transcript, title, o.started); err != nil {
 		return fmt.Errorf("%w (the files are kept in %s)", err, o.saved)
 	}
 	// The site holds the recording now; the local copy contains meeting content and is not needed.

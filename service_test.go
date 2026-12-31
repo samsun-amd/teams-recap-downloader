@@ -96,7 +96,7 @@ func TestUploadSendsVideoTranscriptAndTitle(t *testing.T) {
 			return
 		}
 		title, _ := url.PathUnescape(r.Header.Get("X-Meeting-Title"))
-		got["title"] = title
+		got["title"], got["started"] = title, r.Header.Get("X-Meeting-Started")
 		reader, err := r.MultipartReader()
 		if err != nil {
 			http.Error(w, err.Error(), 400)
@@ -111,10 +111,10 @@ func TestUploadSendsVideoTranscriptAndTitle(t *testing.T) {
 	defer server.Close()
 	link, _ := parseServiceLink(testLink(server.URL))
 	c := &serviceClient{link: link, client: &http.Client{Timeout: 5 * time.Second}}
-	if err := c.upload(video, transcript, title); err != nil {
+	if err := c.upload(video, transcript, title, "2026-12-21T10:00:00+08:00"); err != nil {
 		t.Fatal(err)
 	}
-	if got["media"] != "Weekly sync.mp4=video-bytes" || got["transcript"] != "Weekly sync.vtt=WEBVTT" || got["title"] != "Weekly sync" {
+	if got["media"] != "Weekly sync.mp4=video-bytes" || got["transcript"] != "Weekly sync.vtt=WEBVTT" || got["title"] != "Weekly sync" || got["started"] != "2026-12-21T10:00:00+08:00" {
 		t.Fatalf("server received %v", got)
 	}
 	if err := c.progress("x", 0, 0); err != nil {
@@ -124,7 +124,7 @@ func TestUploadSendsVideoTranscriptAndTitle(t *testing.T) {
 	if err := c.progress("x", 0, 0); err != errLinkExpired {
 		t.Fatalf("a rejected token must read as an expired link, got %v", err)
 	}
-	if err := c.upload(video, transcript, title); err == nil || !strings.Contains(err.Error(), "401") {
+	if err := c.upload(video, transcript, title, "2026-12-21T10:00:00+08:00"); err == nil || !strings.Contains(err.Error(), "401") {
 		t.Fatalf("rejected upload must fail with the status, got %v", err)
 	}
 }

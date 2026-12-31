@@ -42,7 +42,7 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-const version = "1.4.5"
+const version = "1.4.6"
 
 var (
 	manifestRE   = regexp.MustCompile(`(?i)/transform/videomanifest\?`)
@@ -59,6 +59,7 @@ type options struct {
 	interactive, register                 bool
 	launcher                              bool   // started by the meeting site's batch file
 	saved                                 string // folder download() saved into
+	started                               string // when the recording began (RFC 3339, this PC's offset), "" when unknown
 	urls                                  []string
 	urlsFile                              string
 	segments                              int
@@ -785,6 +786,42 @@ func recordingName(o *options, pageTitle string) string {
 	return name
 }
 
+// startRE reads the start time in a Teams recording name. Without "UTC" it is in the organizer's time zone, which the name does not say.
+var startRE = regexp.MustCompile(`-(\d{8}_\d{6})UTC-Meeting Recording`)
+
+// recordingStart is when the recording began: SharePoint's own record of it (the manifest URL names the file's API address in docid),
+// else the UTC time in the file name or page title, else "".
+func recordingStart(manifest *captured, pageTitle string, get func(string) ([]byte, error)) string {
+	var item struct {
+		Name  string
+		Media struct{ RecordingStartDateTime time.Time }
+	}
+	if manifest != nil {
+		if u, err := url.Parse(manifest.url); err == nil {
+			doc, err := url.Parse(u.Query().Get("docid"))
+			if err == nil && doc.Scheme == "https" && strings.HasSuffix(doc.Hostname(), ".sharepoint.com") {
+				doc.Path, doc.RawPath = strings.Replace(doc.Path, "/_api/v2.0/", "/_api/v2.1/", 1), ""
+				doc.RawQuery = "$select=name,media"
+				body, err := get(doc.String())
+				if err == nil {
+					err = json.Unmarshal(body, &item)
+				}
+				debugf("recording start from SharePoint: %v, error %v", item.Media.RecordingStartDateTime, err)
+			}
+		}
+	}
+	at := item.Media.RecordingStartDateTime
+	for _, name := range []string{item.Name, pageTitle} {
+		if m := startRE.FindStringSubmatch(name); at.IsZero() && m != nil {
+			at, _ = time.Parse("20060102_150405", m[1])
+		}
+	}
+	if at.IsZero() {
+		return ""
+	}
+	return at.Local().Format(time.RFC3339)
+}
+
 // newFolder creates parent/name (and parent if needed), appending " (n)" if it already exists.
 func newFolder(parent, name string) (string, error) {
 	if err := os.MkdirAll(parent, 0o755); err != nil {
@@ -1007,6 +1044,10 @@ func (s *session) downloadOnce(o *options) (err error) {
 	key, bootIV := playerKey(ctx)
 
 	manifest, transcript, _, _ := st.get()
+	o.started = recordingStart(manifest, title, func(u string) ([]byte, error) {
+		body, _, err := f.get(u, nil, false)
+		return body, err
+	})
 	var tracks []track
 	var duration float64
 	if manifest != nil {
