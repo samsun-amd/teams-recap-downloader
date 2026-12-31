@@ -89,8 +89,9 @@ func trust(profile, server string) error {
 }
 
 // confirmServer asks once per server: a link from anywhere could otherwise send a recording to any site.
-func confirmServer(profile, server string, in io.Reader) bool {
-	if isTrusted(profile, server) {
+func confirmServer(o *options, server string, in io.Reader) bool {
+	// The batch file came from that very site, and the user started it.
+	if o.launcher || isTrusted(o.profile, server) {
 		return true
 	}
 	fmt.Printf("\nThis link asks to upload the recording to:\n\n    %s\n\nContinue only if this is your team's meeting site. Upload there? [y/N] ", server)
@@ -98,7 +99,7 @@ func confirmServer(profile, server string, in io.Reader) bool {
 	if !strings.EqualFold(strings.TrimSpace(line), "y") {
 		return false
 	}
-	if err := trust(profile, server); err != nil {
+	if err := trust(o.profile, server); err != nil {
 		fmt.Println("WARN: could not remember this server:", err)
 	}
 	return true
@@ -109,7 +110,8 @@ type serviceClient struct {
 	client *http.Client
 }
 
-var errLinkExpired = errors.New("this link is no longer valid (the page issued a newer one, or the job was cancelled); close this window and use the newest link from the page")
+// Exit code 3 lets the batch file tell "get a new file" from "run it again".
+var errLinkExpired error = &exitError{3, "this link is no longer valid (the page issued a newer one, the recording was already received, or the job was cancelled); use the newest one from the page"}
 
 // progress reports a short status line to the web page. Callers may ignore the error except for the first call,
 // which proves the link still works before anything is downloaded.
@@ -249,12 +251,14 @@ func savedFiles(folder string) (video, transcript, title string, err error) {
 }
 
 // runServiceLink handles one meeting-dl:// link end to end. The console stays open until Enter so the user can
-// read the result (the protocol handler opens a fresh console window).
+// read the result (the protocol handler opens a fresh console window); the batch file has its own closing message.
 func runServiceLink(raw string, base *options) error {
-	defer func() {
-		fmt.Print("\nPress Enter to close this window.")
-		bufio.NewReader(os.Stdin).ReadString('\n')
-	}()
+	if !base.launcher {
+		defer func() {
+			fmt.Print("\nPress Enter to close this window.")
+			bufio.NewReader(os.Stdin).ReadString('\n')
+		}()
+	}
 	if u, err := url.Parse(raw); err == nil && u.Host == "batch" {
 		return runBatchLink(raw, base)
 	}
@@ -262,7 +266,7 @@ func runServiceLink(raw string, base *options) error {
 	if err != nil {
 		return err
 	}
-	if !confirmServer(base.profile, link.server, os.Stdin) {
+	if !confirmServer(base, link.server, os.Stdin) {
 		return errors.New("cancelled; nothing was downloaded")
 	}
 	c := &serviceClient{link: link, client: &http.Client{Timeout: 30 * time.Second}}
@@ -296,7 +300,7 @@ func runServiceLink(raw string, base *options) error {
 	}
 	// The site now holds the recording; the local copy contains meeting content and is not needed.
 	os.RemoveAll(o.outDir)
-	fmt.Println("Done. The meeting site is processing the recording; you can close this window.")
+	fmt.Println("Done. The meeting site is processing the recording.")
 	return nil
 }
 

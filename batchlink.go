@@ -139,7 +139,7 @@ func runBatchLink(raw string, base *options) error {
 	if err != nil {
 		return err
 	}
-	if !confirmServer(base.profile, l.server, os.Stdin) {
+	if !confirmServer(base, l.server, os.Stdin) {
 		return errors.New("cancelled; nothing was downloaded")
 	}
 	client := &http.Client{Timeout: 30 * time.Second}
@@ -151,7 +151,7 @@ func runBatchLink(raw string, base *options) error {
 		fmt.Println("Nothing is waiting in this batch: every recording has been received, or the batch was stopped.")
 		return nil
 	}
-	fmt.Printf("%d recording(s) are waiting. Keep this window and the PC awake until it says Finished; running the same command again continues where it stopped.\n", len(m.Jobs))
+	fmt.Printf("%d recording(s) are waiting. Keep this window and the PC awake until it says Finished; running this again continues where it stopped.\n", len(m.Jobs))
 	work := filepath.Join(filepath.Dir(base.profile), "service", "batch-"+l.batch)
 	o := *base
 	o.interactive, o.outDir = false, work
@@ -164,7 +164,7 @@ func runBatchLink(raw string, base *options) error {
 	printSummary(results, os.Stdout)
 	for _, r := range results {
 		if r.Status == "failed" || r.Status == "not-run" {
-			return &exitError{1, "some recordings did not finish; run the same command again to retry them"}
+			return &exitError{1, "some recordings did not finish; run this again to retry them"}
 		}
 	}
 	return nil

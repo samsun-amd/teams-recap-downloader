@@ -17,7 +17,7 @@ import (
 
 const doneIndexName = ".teams-recap-done.json"
 
-// exitError carries a process exit code: 1 when some recordings failed, 2 when the list itself is invalid.
+// exitError carries a process exit code: 1 when some recordings failed, 2 when the list itself is invalid, 3 when a meeting site link expired.
 type exitError struct {
 	code int
 	msg  string

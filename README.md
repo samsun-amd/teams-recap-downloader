@@ -85,6 +85,7 @@ Without `-out`, files go to your `Downloads` folder.
 | `-browser <path>` | `msedge.exe` location if Edge is not found |
 | `-profile <dir>` | Browser profile to use (default `%LOCALAPPDATA%\teams-recap-dl\profile`) |
 | `-debug` | Print network diagnostics (contains file IDs — do not share publicly) |
+| `-launcher` | Set by the meeting site's batch file: do not ask about the site and do not wait for Enter at the end |
 | `-register` | Register `meeting-dl://` links for this user (see "Use with a meeting site") and exit |
 | `-version` / `-v` | Print the version (in the interactive prompt type `v`, `-v` or `version`; the version is also shown when it starts) |
 
@@ -136,37 +137,35 @@ https://contoso-my.sharepoint.com/:v:/g/personal/...   series="EAM Bring Up at W
   `teams-recap-dl.exe -urls-file recaps.failed.txt` retries exactly those.
 - Recordings already downloaded by an earlier run are skipped (`.teams-recap-done.json` in the output folder remembers
   them; a deleted folder is downloaded again). `-skip-existing=false` downloads everything again.
-- Exit code: `0` all done or skipped, `1` some did not finish, `2` the list is invalid.
+- Exit code: `0` all done or skipped, `1` some did not finish, `2` the list is invalid, `3` the meeting site no longer accepts the link.
 
 ## Use with a meeting site
 
 A meeting-service web page can hand a Teams recording to this tool so the site can summarize it. The
 recording is still downloaded on your PC with your own sign-in; the site never gets your credentials.
 
-1. On the meeting site, paste the Teams link and create the job. The job card shows one PowerShell
-   command; set where your `teams-recap-dl.exe` is in the card, then copy the command and run it in
-   PowerShell.
-2. The first time a site is used, the tool shows its address and asks `Upload there? [y/N]`. Answer `y`
-   only for your team's site; the answer is remembered in
+1. On the meeting site, paste the Teams link and create the job. The page saves a batch file (`.cmd`); open it. It gets this
+   tool from the site by itself, offers to install ffmpeg when it is missing, runs the download, and deletes itself when that worked.
+2. Only when the tool gets a `meeting-dl://` link without the batch file: the first time a site is used, it shows the address and
+   asks `Upload there? [y/N]`. Answer `y` only for your team's site; the answer is remembered in
    `%LOCALAPPDATA%\teams-recap-dl\trusted-servers.txt` (delete a line to forget a site).
 3. The tool downloads as usual into `%LOCALAPPDATA%\teams-recap-dl\service\<job>`
    (`service\batch-<batch>\<job>` for a batch), uploads the video and transcript to that job, reports
    progress to the page, and deletes the local copy after the upload. If the upload fails, the files are
    kept there and the path is printed.
 
-The page also has a one-click button (**改用一鍵開啟**). It needs `meeting-dl://` links registered for your
-Windows user: double-click the exe once, or run it with `-register` (no admin rights).
+A `meeting-dl://` link can also be passed as the only argument, or opened from anywhere after `-register` (no admin rights).
 
 The link carries a one-time token for that one job; it stops working after the upload or when the page
-issues a new link.
+issues a new batch file.
 
 ### A whole batch
 
-For many recordings the site can create a batch from a list (the format above) and give one command,
-`teams-recap-dl.exe 'meeting-dl://batch?server=...&batch=...&token=...'` (or the one-click button). The tool asks the site what is
+For many recordings the site can create a batch from a list (the format above) and give one
+batch file for all of it. The tool asks the site what is
 still waiting, then for each recording in the site's order: downloads it with your Edge sign-in (one Edge window for the whole
 batch), uploads it to its job, reports progress to the page and deletes the local copy. A recording that fails is reported on
-the page and the run goes on; the summary at the end lists them, and **running the same command again does only the
+the page and the run goes on; the summary at the end lists them, and **opening the same batch file again does only the
 recordings that are still waiting**; a download that stopped partway resumes from its saved segments. The batch token works for that batch only, for 7 days, and stops when the batch is stopped
 on the site. Keep the PC awake and the window open until it says `Finished`.
 
@@ -189,8 +188,8 @@ Pressing **Ctrl+C** stops the download and closes the Edge window cleanly.
 ## Privacy
 
 - The tool only talks to Microsoft (Teams / SharePoint). The one exception is a `meeting-dl://` link you
-  open from a meeting site: the recording and transcript are then uploaded to that site, and only after you
-  confirmed the site's address once.
+  open from a meeting site: the recording and transcript are then uploaded to that site. The site's batch
+  file starts this directly; with a link from anywhere else you confirm the site's address once.
 - `%LOCALAPPDATA%\teams-recap-dl\profile` holds your sign-in session. Do not copy or share it.
 - `%LOCALAPPDATA%\teams-recap-dl\partial` holds decrypted video segments of an unfinished
   download (meeting content). It is removed after a successful download; delete it

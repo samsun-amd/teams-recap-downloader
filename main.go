@@ -42,7 +42,7 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-const version = "1.4.4"
+const version = "1.4.5"
 
 var (
 	manifestRE   = regexp.MustCompile(`(?i)/transform/videomanifest\?`)
@@ -57,6 +57,7 @@ type options struct {
 	transcriptOnly, noTranscript          bool
 	wait                                  time.Duration
 	interactive, register                 bool
+	launcher                              bool   // started by the meeting site's batch file
 	saved                                 string // folder download() saved into
 	urls                                  []string
 	urlsFile                              string
@@ -181,6 +182,7 @@ func parseFlags() (*options, error) {
 	showVersion := flag.Bool("version", false, "print version")
 	flag.BoolVar(showVersion, "v", false, "print version (same as -version)")
 	flag.BoolVar(&o.register, "register", false, "register meeting-dl:// links (meeting-service) for this user and exit")
+	flag.BoolVar(&o.launcher, "launcher", false, "started by the meeting site's batch file: do not ask about the server or wait for Enter")
 	flag.BoolVar(&debug, "debug", false, "log captured network events (URLs redacted)")
 	flag.Parse()
 	o.explicit = map[string]bool{}

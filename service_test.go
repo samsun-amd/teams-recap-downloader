@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -40,7 +41,7 @@ func TestParseServiceLink(t *testing.T) {
 }
 
 func TestConfirmServerRemembersOnlyYes(t *testing.T) {
-	profile := filepath.Join(t.TempDir(), "profile")
+	profile := &options{profile: filepath.Join(t.TempDir(), "profile")}
 	if confirmServer(profile, "https://a.example", strings.NewReader("n\n")) {
 		t.Fatal("no must refuse")
 	}
@@ -52,6 +53,26 @@ func TestConfirmServerRemembersOnlyYes(t *testing.T) {
 	}
 	if confirmServer(profile, "https://b.example", strings.NewReader("")) {
 		t.Fatal("another server must ask")
+	}
+	launcher := &options{profile: profile.profile, launcher: true}
+	if !confirmServer(launcher, "https://b.example", strings.NewReader("")) {
+		t.Fatal("the site's own batch file must not ask")
+	}
+	if confirmServer(profile, "https://b.example", strings.NewReader("")) {
+		t.Fatal("a batch file run must not make other links trusted")
+	}
+}
+
+func TestExpiredLinkHasItsOwnExitCode(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(401) }))
+	defer server.Close()
+	o := &options{profile: filepath.Join(t.TempDir(), "profile"), launcher: true}
+	batch := "meeting-dl://batch?" + url.Values{"server": {server.URL}, "batch": {testJob}, "token": {strings.Repeat("t", 43)}}.Encode()
+	for _, link := range []string{testLink(server.URL), batch} {
+		var ee *exitError
+		if err := runServiceLink(link, o); !errors.As(err, &ee) || ee.code != 3 {
+			t.Errorf("%s: %v", link[:20], err)
+		}
 	}
 }
 
